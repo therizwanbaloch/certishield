@@ -1,0 +1,34 @@
+import mongoose, { Schema } from 'mongoose';
+
+const OrganizationSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    domain: { type: String, required: true, lowercase: true, trim: true },
+    contactEmail: { type: String, required: true, lowercase: true, trim: true },
+    website: { type: String, default: '' },
+    country: { type: String, default: '' },
+    registrationNumber: { type: String, default: '' },
+    description: { type: String, default: '' },
+    status: {
+      type: String,
+      enum: ['Pending', 'Approved', 'Rejected', 'Suspended'],
+      default: 'Pending',
+      index: true,
+    },
+    rejectionReason: { type: String, default: '' },
+    packageTier: {
+      type: String,
+      enum: ['Starter 50', 'Growth 100', 'Scale 500', 'Enterprise 1000+'],
+      default: 'Starter 50',
+    },
+    certificateQuota: { type: Number, default: 50 },
+    certificatesUsed: { type: Number, default: 0 },
+    partnerApiKeyHash: { type: String, default: '' },
+    partnerApiKeyPrefix: { type: String, default: '' },
+  },
+  { timestamps: true }
+);
+
+export const Organization =
+  mongoose.models.Organization || mongoose.model('Organization', OrganizationSchema);
