@@ -82,7 +82,7 @@ export async function verifyCertificate(req: Request, res: Response): Promise<vo
       responseTimeMs,
     });
 
-    res.status(404).json({
+    res.status(200).json({
       found: false,
       resultStatus: 'Invalid / Not Found',
       serverVerifiedAt,

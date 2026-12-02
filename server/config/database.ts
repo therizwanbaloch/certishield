@@ -1,7 +1,11 @@
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let memoryServer: MongoMemoryServer | null = null;
+interface MemoryServerHandle {
+  getUri(): string;
+  stop(): Promise<boolean | void>;
+}
+
+let memoryServer: MemoryServerHandle | null = null;
 let connectionMode: 'external' | 'embedded' | 'disconnected' = 'disconnected';
 let lastDbError = '';
 let connectPromise: Promise<void> | null = null;
@@ -9,7 +13,7 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleRetryIfExternal(): void {
   const externalUri = process.env.MONGODB_URI?.trim();
-  if (!externalUri || retryTimer) {
+  if (!externalUri || retryTimer || process.env.VERCEL) {
     return;
   }
   retryTimer = setTimeout(() => {
@@ -46,12 +50,18 @@ export async function connectDatabase(): Promise<void> {
         return;
       }
 
-      memoryServer = await MongoMemoryServer.create({
+      if (process.env.VERCEL) {
+        throw new Error('MONGODB_URI environment variable is required on Vercel.');
+      }
+
+      const { MongoMemoryServer } = await import('mongodb-memory-server');
+      const instance = await MongoMemoryServer.create({
         instance: {
           dbName: 'certishield',
         },
       });
-      const memUri = memoryServer.getUri();
+      memoryServer = instance;
+      const memUri = instance.getUri();
       await mongoose.connect(memUri);
       connectionMode = 'embedded';
       lastDbError = '';

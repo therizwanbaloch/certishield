@@ -19,7 +19,7 @@ const ADMIN_PATH = '/admin-portal';
 
 function isOnAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
-  return window.location.pathname.replace(/\/+$/, '') === ADMIN_PATH;
+  return window.location.pathname.replace(/\/+$/, '').toLowerCase() === ADMIN_PATH;
 }
 
 export default function App() {

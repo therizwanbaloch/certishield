@@ -17,7 +17,6 @@ import {
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   apiRequest,
-  ApiError,
   formatDateShort,
   formatDateTimeShort,
   validateEmailClient,
@@ -91,19 +90,8 @@ export function VerifyPortal({
       const data = await apiRequest<VerificationResult>(`/verify?${param}`);
       setResult(data);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        try {
-          const res = await fetch(
-            `/api/verify?${mode === 'token' ? 'token' : mode === 'id' ? 'id' : 'query'}=${encodeURIComponent(trimmed)}`
-          );
-          const payload = (await res.json()) as VerificationResult;
-          setResult(payload);
-        } catch {
-          setErrorMessage(err.message);
-        }
-      } else {
-        setErrorMessage(err instanceof Error ? err.message : 'Verification request failed.');
-      }
+      setResult(null);
+      setErrorMessage(err instanceof Error ? err.message : 'Verification request failed.');
     } finally {
       setLoading(false);
     }

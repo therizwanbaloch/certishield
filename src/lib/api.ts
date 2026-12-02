@@ -62,9 +62,11 @@ export function validateEmailClient(rawEmail: string): {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  data?: unknown;
+  constructor(message: string, status: number, data?: unknown) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -88,16 +90,22 @@ export async function apiRequest<T>(
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
-  const data = await response.json().catch(() => ({}));
+  const contentType = response.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await response.json().catch(() => ({})) : null;
+
   if (!response.ok) {
+    const fallbackMessage =
+      response.status === 404 && !isJson
+        ? 'Backend API route not reachable. Ensure the latest server and vercel.json files are deployed.'
+        : `Request failed with status ${response.status}`;
     throw new ApiError(
-      typeof data?.error === 'string'
-        ? data.error
-        : `Request failed with status ${response.status}`,
-      response.status
+      typeof data?.error === 'string' ? data.error : fallbackMessage,
+      response.status,
+      data
     );
   }
-  return data as T;
+  return (data ?? {}) as T;
 }
 
 export function formatDateShort(value?: string | null): string {
