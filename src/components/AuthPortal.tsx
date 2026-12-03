@@ -455,20 +455,24 @@ export function AuthPortal({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Package & Quota Tier
+                    Intended Credit Package
                   </label>
                   <select
                     value={packageTier}
                     onChange={(e) => setPackageTier(e.target.value as PackageTierId)}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900"
                   >
-                    <option value="Starter 50">Starter 50 (50 certs · Free)</option>
-                    <option value="Growth 100">Growth 100 (100 certs · $49/mo)</option>
-                    <option value="Scale 500">Scale 500 (500 certs · $149/mo)</option>
-                    <option value="Enterprise 1000+">
-                      Enterprise 1000+ (5,000 certs · $399/mo)
+                    <option value="Starter 50">Starter 50 (50 credits · Free Trial)</option>
+                    <option value="Growth 100">Growth 100 (+100 credits · $49)</option>
+                    <option value="Scale 500">Scale 500 (+500 credits · $149)</option>
+                    <option value="Enterprise Unlimited">
+                      Enterprise Unlimited (Unlimited · $399)
                     </option>
                   </select>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    New organizations start with 50 free trial credits; paid packs activate after
+                    checkout verification.
+                  </p>
                 </div>
               </div>
 

@@ -6,3 +6,6 @@ export { AuditLog } from './AuditLog.model.ts';
 export { VerificationEvent } from './VerificationEvent.model.ts';
 export { DisputeReport } from './DisputeReport.model.ts';
 export { NotificationLog } from './NotificationLog.model.ts';
+export { PaymentSettings } from './PaymentSettings.model.ts';
+export { PaymentOrder } from './PaymentOrder.model.ts';
+export { WalletRequest } from './WalletRequest.model.ts';

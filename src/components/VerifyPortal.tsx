@@ -3,8 +3,10 @@ import {
   ArrowRight,
   Ban,
   Building2,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   Fingerprint,
   Flag,
@@ -26,6 +28,7 @@ import type {
   PackageTierId,
   VerificationResult,
 } from '../types';
+import { BrandLogo } from './BrandLogo';
 import { PackagesView } from './PackagesView';
 import { QrLabelModal } from './QrLabelModal';
 
@@ -34,15 +37,19 @@ interface VerifyPortalProps {
   isOrgAdmin: boolean;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onSelectTierForRegistration: (tier: PackageTierId) => void;
-  onUpgradeOrgTier: (tier: PackageTierId) => Promise<void>;
+  onOrganizationUpdated: (org: Organization) => void;
 }
+
+const HERO_EMBLEM_SRC = '/src/assets/images/certishield_seal_crest_1796314142420.jpg';
+const CREDENTIAL_DESK_SRC = '/src/assets/images/hero_credential_desk_1796314141481.jpg';
+const VERIFIER_SCAN_SRC = '/src/assets/images/verifier_scan_workflow_1796314141531.jpg';
 
 export function VerifyPortal({
   currentOrg,
   isOrgAdmin,
   onOpenAuth,
   onSelectTierForRegistration,
-  onUpgradeOrgTier,
+  onOrganizationUpdated,
 }: VerifyPortalProps) {
   const [queryInput, setQueryInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -54,8 +61,10 @@ export function VerifyPortal({
     verifications: number;
   } | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
-  const [sealImgFailed, setSealImgFailed] = useState(false);
+  const [deskImgFailed, setDeskImgFailed] = useState(false);
+  const [scanImgFailed, setScanImgFailed] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [copiedField, setCopiedField] = useState<'hash' | 'link' | null>(null);
 
   // Dispute form state
   const [showDisputeForm, setShowDisputeForm] = useState(false);
@@ -70,7 +79,7 @@ export function VerifyPortal({
   const runVerification = async (rawValue: string, mode: 'auto' | 'token' | 'id' = 'auto') => {
     const trimmed = rawValue.trim();
     if (!trimmed) {
-      setErrorMessage('Enter a Certificate ID or paste a verification token.');
+      setErrorMessage('Enter a Certificate ID or paste a QR verification token.');
       return;
     }
 
@@ -123,6 +132,14 @@ export function VerifyPortal({
     void runVerification(queryInput, 'auto');
   };
 
+  const copyToClipboard = (value: string, field: 'hash' | 'link') => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField(null), 1800);
+    }
+  };
+
   const handleDisputeSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setDisputeError('');
@@ -165,162 +182,178 @@ export function VerifyPortal({
   };
 
   return (
-    <div className="space-y-16 pb-16">
-      {/* SECTION 1: AUTHORITATIVE HERO & LIVE CREDENTIAL VERIFIER */}
-      <section id="verify-section" className="mx-auto max-w-7xl px-4 pt-8 sm:px-6 lg:px-8 space-y-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-          <div className="lg:col-span-7 flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 sm:p-10">
-            <div>
-              <p className="text-xs font-semibold tracking-wide text-blue-700">
-                Independent Institutional Credential Registry
-              </p>
-              <h1 className="mt-3 text-3xl sm:text-5xl font-bold tracking-tight text-slate-950 [text-wrap:balance] leading-[1.12]">
-                Verify academic and professional credentials against the authoritative record.
-              </h1>
-              <p className="mt-4 max-w-2xl text-base text-slate-600 leading-relaxed">
-                Confirm live issuance status, inspect cryptographic record fingerprints side by side
-                with presented documents, and detect revoked credentials in seconds—without creating
-                an account.
-              </p>
+    <div className="space-y-20 pb-20">
+      {/* SECTION 1: AUTHORITATIVE PUBLIC VERIFICATION HERO */}
+      <section
+        id="verify-section"
+        className="border-b border-slate-200 bg-white pt-10 pb-12 sm:pt-14 sm:pb-16"
+      >
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
+            {/* Left Primary Verification Column */}
+            <div className="lg:col-span-7 flex flex-col justify-between py-2">
+              <div>
+                <p className="text-xs font-semibold tracking-wide text-blue-700">
+                  Public Credential Verification Registry
+                </p>
+                <h1 className="mt-3 text-3xl sm:text-5xl font-bold tracking-tight text-slate-950 [text-wrap:balance] leading-[1.1]">
+                  Authenticate academic and professional credentials in seconds.
+                </h1>
+                <p className="mt-4 max-w-2xl text-base text-slate-600 leading-relaxed">
+                  Verify printed diplomas, training awards, and professional licenses directly
+                  against the issuing institution&apos;s cryptographic record—no sign-in required.
+                </p>
 
-              <form onSubmit={handleSubmit} className="mt-7 space-y-3">
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <div className="relative flex-1">
-                    <Search
-                      className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="text"
-                      value={queryInput}
-                      onChange={(e) => setQueryInput(e.target.value)}
-                      placeholder="Enter Certificate ID (e.g., CS-2026-A1B2C3) or QR verification token"
-                      aria-label="Certificate ID or QR verification token"
-                      className="w-full rounded-xl border border-slate-300 bg-white py-3.5 pl-10 pr-4 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
-                    />
+                <form onSubmit={handleSubmit} className="mt-8 space-y-3">
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <div className="relative flex-1">
+                      <Search
+                        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={queryInput}
+                        onChange={(e) => setQueryInput(e.target.value)}
+                        placeholder="Enter Certificate ID (e.g. CS-2026-A1B2C3) or QR token"
+                        aria-label="Certificate ID or QR verification token"
+                        className="w-full rounded-xl border border-slate-300 bg-slate-50/50 py-3.5 pl-10 pr-4 font-mono text-sm text-slate-950 placeholder:font-sans placeholder:text-slate-400 focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                    >
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                      <span>{loading ? 'Verifying...' : 'Verify Credential'}</span>
+                    </button>
                   </div>
+                  <p className="text-xs text-slate-500">
+                    Scan any printed CertiShield QR code or look up a Certificate ID directly from
+                    the presented document.
+                  </p>
+                  {errorMessage && (
+                    <p className="text-xs font-medium text-red-700" role="alert">
+                      {errorMessage}
+                    </p>
+                  )}
+                </form>
+
+                <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-6 border-t border-slate-200/80 pt-6 text-xs text-slate-600">
+                  <div>
+                    <p className="font-semibold text-slate-950">Canonical Issuer Lookup</p>
+                    <p className="mt-1 leading-relaxed">
+                      Every query fetches the live record registered by the accredited issuer.
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-semibold text-slate-950">SHA-256 Digest Verification</p>
+                    <p className="mt-1 leading-relaxed">
+                      Holder, credential title, and issue date resolve to an immutable digest.
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-semibold text-slate-950">Live Revocation Status</p>
+                    <p className="mt-1 leading-relaxed">
+                      Revoked or expired awards reflect status changes publicly in real time.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200/80 pt-5 text-xs text-slate-600">
+                <span>Representing an accredited university, academy, or licensing board?</span>
+                <div className="flex items-center gap-5">
                   <button
-                    type="submit"
-                    disabled={loading}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                    type="button"
+                    onClick={() => onOpenAuth('login')}
+                    className="font-semibold text-slate-800 hover:text-slate-950 whitespace-nowrap"
                   >
-                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                    <span>{loading ? 'Verifying...' : 'Verify Credential'}</span>
+                    Organization Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuth('register')}
+                    className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap"
+                  >
+                    <span>Register Institution</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                {errorMessage && (
-                  <p className="text-xs font-medium text-red-700" role="alert">
-                    {errorMessage}
-                  </p>
-                )}
-              </form>
+              </div>
+            </div>
 
-              <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-slate-100 pt-5 text-xs text-slate-600">
-                <div>
-                  <p className="font-semibold text-slate-900">Direct Authority Source</p>
-                  <p className="mt-0.5 leading-relaxed">
-                    Lookups query the issuer&apos;s canonical registry entry directly.
-                  </p>
+            {/* Right Bespoke Product Emblem Showcase */}
+            <div className="lg:col-span-5 flex">
+              <div className="flex w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-[#0A0F1C] text-white">
+                <div className="relative flex-1 min-h-[280px] flex items-center justify-center overflow-hidden bg-[#0A0F1C]">
+                  {!heroImgFailed ? (
+                    <img
+                      src={HERO_EMBLEM_SRC}
+                      alt="CertiShield metallic shield and verified credential emblem"
+                      referrerPolicy="no-referrer"
+                      onError={() => setHeroImgFailed(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-8 text-slate-200">
+                      <BrandLogo size="md" showWordmark={false} />
+                      <span className="text-sm font-semibold text-slate-300">
+                        CertiShield Cryptographic Authority
+                      </span>
+                    </div>
+                  )}
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0A0F1C] to-transparent" />
                 </div>
-                <div>
-                  <p className="font-semibold text-slate-900">SHA-256 Digest Match</p>
-                  <p className="mt-0.5 leading-relaxed">
-                    Compare holder, title, and date hash against the document.
+
+                <div className="border-t border-slate-800/80 bg-[#0A0F1C] px-6 py-5 space-y-1.5">
+                  <p className="text-xs font-semibold tracking-wide text-blue-300">
+                    CertiShield Verification Authority
                   </p>
-                </div>
-                <div>
-                  <p className="font-semibold text-slate-900">Real-Time Revocation</p>
-                  <p className="mt-0.5 leading-relaxed">
-                    Revoked credentials reflect status changes immediately.
+                  <p className="text-sm leading-relaxed text-slate-300">
+                    Each issued credential carries an official QR token bound to its issuing
+                    organization, legal holder name, and SHA-256 record fingerprint.
                   </p>
                 </div>
               </div>
             </div>
+          </div>
 
-            <div className="mt-8 flex flex-wrap items-center justify-between gap-4 pt-5 border-t border-slate-100 text-xs text-slate-500">
-              <span>Issuing university, training institute, or licensing body?</span>
-              <div className="flex items-center gap-5">
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth('login')}
-                  className="font-semibold text-slate-700 hover:text-slate-950 whitespace-nowrap"
-                >
-                  Issuer Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth('register')}
-                  className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap"
-                >
-                  <span>Register Organization</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
+          {/* Registry Proof Metrics Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 rounded-2xl border border-slate-200 bg-slate-50/70">
+            <div className="px-6 py-4">
+              <p className="text-xs font-medium text-slate-500">Registered Institutions</p>
+              <p className="mt-1 text-2xl font-bold text-slate-950 tabular-nums">
+                {registryCounts ? registryCounts.organizations.toLocaleString() : '—'}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">Verified issuing organizations</p>
             </div>
-          </div>
-
-          <div className="lg:col-span-5 flex">
-            <div className="relative w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 min-h-[320px]">
-              {!heroImgFailed ? (
-                <img
-                  src="/src/assets/images/certishield_hero_vault_1796212978030.jpg"
-                  alt="CertiShield institutional verification archive hall"
-                  referrerPolicy="no-referrer"
-                  onError={() => setHeroImgFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-slate-900 p-8 text-slate-200">
-                  <ShieldCheck className="h-16 w-16 text-blue-400" />
-                </div>
-              )}
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent" />
-              <div className="absolute bottom-0 left-0 right-0 p-6 sm:p-7 text-white space-y-2">
-                <p className="text-xs font-semibold tracking-wide text-blue-200">
-                  Zero-Trust Document Comparison
-                </p>
-                <p className="text-sm leading-relaxed text-slate-100">
-                  Printed and PDF certificates can be altered offline. Scanning a QR code or
-                  checking the Certificate ID here retrieves the immutable issuing authority record
-                  in real time.
-                </p>
-              </div>
+            <div className="px-6 py-4">
+              <p className="text-xs font-medium text-slate-500">Issued Credentials</p>
+              <p className="mt-1 text-2xl font-bold text-slate-950 tabular-nums">
+                {registryCounts ? registryCounts.certificates.toLocaleString() : '—'}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">SHA-256 fingerprinted records</p>
             </div>
-          </div>
-        </div>
-
-        {/* Live Registry Ledger Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 rounded-2xl border border-slate-200 bg-white p-5">
-          <div className="sm:border-r sm:border-slate-100 sm:pr-4">
-            <p className="text-xs font-medium text-slate-500">Registered Institutions</p>
-            <p className="mt-1 text-2xl font-bold text-slate-950 tabular-nums">
-              {registryCounts ? registryCounts.organizations.toLocaleString() : '—'}
-            </p>
-            <p className="mt-0.5 text-xs text-slate-500">Accredited issuing organizations</p>
-          </div>
-          <div className="sm:border-r sm:border-slate-100 sm:px-4">
-            <p className="text-xs font-medium text-slate-500">Issued Credentials</p>
-            <p className="mt-1 text-2xl font-bold text-slate-950 tabular-nums">
-              {registryCounts ? registryCounts.certificates.toLocaleString() : '—'}
-            </p>
-            <p className="mt-0.5 text-xs text-slate-500">SHA-256 fingerprinted records</p>
-          </div>
-          <div className="sm:pl-4">
-            <p className="text-xs font-medium text-slate-500">Public Lookups Logged</p>
-            <p className="mt-1 text-2xl font-bold text-slate-950 tabular-nums">
-              {registryCounts ? registryCounts.verifications.toLocaleString() : '—'}
-            </p>
-            <p className="mt-0.5 text-xs text-slate-500">Real-time status verifications</p>
+            <div className="px-6 py-4">
+              <p className="text-xs font-medium text-slate-500">Public Lookups Logged</p>
+              <p className="mt-1 text-2xl font-bold text-slate-950 tabular-nums">
+                {registryCounts ? registryCounts.verifications.toLocaleString() : '—'}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">Real-time status audits</p>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* LIVE VERIFICATION RESULT PANEL */}
+      {/* LIVE VERIFICATION DOSSIER PANEL (SHOWN UPON CREDENTIAL LOOKUP) */}
       {result && (
         <section aria-live="polite" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            {/* Authoritative Status Header */}
             <div
-              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b px-6 py-5 ${
+              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b px-6 py-5 sm:px-8 ${
                 result.resultStatus === 'Valid'
                   ? 'border-emerald-200 bg-emerald-50/70'
                   : result.resultStatus === 'Expired'
@@ -339,18 +372,21 @@ export function VerifyPortal({
                   <ShieldAlert className="mt-0.5 h-6 w-6 text-red-700 shrink-0" />
                 )}
                 <div>
-                  <h2 className="text-lg font-bold text-slate-950">
-                    Verification Status: {result.resultStatus}
+                  <p className="text-xs font-semibold tracking-wide text-slate-600">
+                    Registry Inspection Result
+                  </p>
+                  <h2 className="mt-0.5 text-xl font-bold text-slate-950">
+                    Credential Status: {result.resultStatus}
                   </h2>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 tabular-nums">
-                    <span>Server checked {formatDateTimeShort(result.serverVerifiedAt)}</span>
+                    <span>Verified {formatDateTimeShort(result.serverVerifiedAt)}</span>
                     <span aria-hidden="true">·</span>
                     <span>Response {result.responseTimeMs} ms</span>
                     {result.lookupMethod && (
                       <>
                         <span aria-hidden="true">·</span>
                         <span>
-                          Method: {result.lookupMethod === 'qr_token' ? 'QR Token' : 'Manual ID'}
+                          Lookup: {result.lookupMethod === 'qr_token' ? 'QR Token' : 'Certificate ID'}
                         </span>
                       </>
                     )}
@@ -359,7 +395,26 @@ export function VerifyPortal({
               </div>
 
               {result.found && result.certificate && (
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        `${window.location.origin}/?id=${encodeURIComponent(
+                          result.certificate!.certificateId
+                        )}`,
+                        'link'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    {copiedField === 'link' ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-700" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>{copiedField === 'link' ? 'Link Copied' : 'Copy Verify Link'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setShowQrModal(true)}
@@ -380,20 +435,14 @@ export function VerifyPortal({
               )}
             </div>
 
-            <div className="p-6 sm:p-8 space-y-6">
-              <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700 leading-relaxed">
-                <AlertTriangle className="mt-0.5 h-4 w-4 text-amber-700 shrink-0" />
-                <div>
-                  <span className="font-semibold text-slate-900">
-                    Tamper-Detection Verification Guidance:{' '}
-                  </span>
-                  <span>{result.tamperNotice}</span>
-                </div>
-              </div>
-
+            <div className="p-6 sm:p-8 space-y-8">
               {!result.found || !result.certificate ? (
                 <div className="space-y-4">
-                  <p className="text-sm text-slate-700">{result.message}</p>
+                  <p className="text-sm text-slate-700 leading-relaxed">{result.message}</p>
+                  <div className="flex items-start gap-3 border-t border-slate-200 pt-4 text-xs text-slate-600 leading-relaxed">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 text-amber-700 shrink-0" />
+                    <span>{result.tamperNotice}</span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setShowDisputeForm((prev) => !prev)}
@@ -404,120 +453,169 @@ export function VerifyPortal({
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-6">
-                  <div className="space-y-4">
-                    <div>
-                      <p className="text-xs font-medium text-slate-500">Certificate Holder</p>
-                      <p className="mt-1 text-xl font-bold text-slate-950">
-                        {result.certificate.holderName}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs font-medium text-slate-500">Credential Title</p>
-                      <p className="mt-1 text-base font-semibold text-slate-900">
-                        {result.certificate.title}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-600">{result.certificate.type}</p>
-                    </div>
-                    {result.certificate.description && (
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">Scope & Achievement</p>
-                        <p className="mt-1 text-sm text-slate-700 leading-relaxed">
-                          {result.certificate.description}
+                <>
+                  {/* Structured Credential Dossier Layout */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                    {/* Credential Award & Holder Record */}
+                    <div className="lg:col-span-7 space-y-6">
+                      <div className="border-b border-slate-200 pb-6">
+                        <p className="text-xs font-medium text-slate-500">
+                          Recipient / Credential Holder
                         </p>
+                        <h3 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-950">
+                          {result.certificate.holderName}
+                        </h3>
+                        <p className="mt-3 text-lg font-semibold text-slate-900">
+                          {result.certificate.title}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                          <span>{result.certificate.type}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Issued by {result.certificate.organizationName}</span>
+                        </div>
                       </div>
-                    )}
-                    {result.resultStatus === 'Revoked' && (
-                      <div className="rounded-xl border border-red-200 bg-red-50 p-4">
-                        <p className="text-xs font-semibold text-red-900">Revocation Notice</p>
-                        <p className="mt-1 text-sm text-red-800">
-                          {result.certificate.revocationReason || 'Revoked by issuing authority.'}
-                        </p>
-                        {result.certificate.revokedAt && (
-                          <p className="mt-1 text-xs text-red-700 tabular-nums">
-                            Revoked on {formatDateTimeShort(result.certificate.revokedAt)}
+
+                      {result.certificate.description && (
+                        <div className="border-b border-slate-200 pb-6">
+                          <p className="text-xs font-medium text-slate-500">
+                            Credential Scope & Distinction
                           </p>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                          <p className="mt-1.5 text-sm text-slate-700 leading-relaxed">
+                            {result.certificate.description}
+                          </p>
+                        </div>
+                      )}
 
-                  <div className="space-y-4 border-t md:border-t-0 md:border-l border-slate-100 pt-5 md:pt-0 md:pl-10">
-                    <div>
-                      <p className="text-xs font-medium text-slate-500">Issuing Institution</p>
-                      <p className="mt-1 text-sm font-semibold text-slate-900">
-                        {result.certificate.organizationName}
-                      </p>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                        <span>{result.certificate.organizationDomain}</span>
-                        {result.certificate.organizationCountry && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{result.certificate.organizationCountry}</span>
-                          </>
-                        )}
-                        {result.certificate.organizationWebsite && (
-                          <a
-                            href={result.certificate.organizationWebsite}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-blue-700 hover:underline"
+                      {result.resultStatus === 'Revoked' && (
+                        <div className="rounded-xl border border-red-200 bg-red-50 p-4 space-y-1">
+                          <p className="text-xs font-semibold text-red-900">
+                            Official Revocation Notice
+                          </p>
+                          <p className="text-sm text-red-800">
+                            {result.certificate.revocationReason ||
+                              'Revoked by issuing authority.'}
+                          </p>
+                          {result.certificate.revokedAt && (
+                            <p className="text-xs text-red-700 tabular-nums">
+                              Effective {formatDateTimeShort(result.certificate.revokedAt)}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex items-start gap-3 text-xs text-slate-600 leading-relaxed">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 text-amber-700 shrink-0" />
+                        <div>
+                          <span className="font-semibold text-slate-900">
+                            Document Comparison Rule:{' '}
+                          </span>
+                          <span>{result.tamperNotice}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Issuing Authority & Cryptographic Metadata Ledger */}
+                    <div className="lg:col-span-5 space-y-5 border-t lg:border-t-0 lg:border-l border-slate-200 pt-6 lg:pt-0 lg:pl-8">
+                      <div className="border-b border-slate-200 pb-4">
+                        <p className="text-xs font-medium text-slate-500">Issuing Institution</p>
+                        <p className="mt-1 text-base font-bold text-slate-950">
+                          {result.certificate.organizationName}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                          <span className="font-mono">{result.certificate.organizationDomain}</span>
+                          {result.certificate.organizationCountry && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{result.certificate.organizationCountry}</span>
+                            </>
+                          )}
+                          {result.certificate.organizationWebsite && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <a
+                                href={result.certificate.organizationWebsite}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
+                              >
+                                <span>Official Website</span>
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm border-b border-slate-200 pb-5">
+                        <div>
+                          <dt className="text-xs font-medium text-slate-500">Certificate ID</dt>
+                          <dd className="mt-1 font-mono text-xs font-semibold text-slate-950 tabular-nums">
+                            {result.certificate.certificateId}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs font-medium text-slate-500">Issue Date</dt>
+                          <dd className="mt-1 font-medium text-slate-900 tabular-nums">
+                            {formatDateShort(result.certificate.issueDate)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs font-medium text-slate-500">Completion Date</dt>
+                          <dd className="mt-1 font-medium text-slate-900 tabular-nums">
+                            {formatDateShort(result.certificate.completionDate)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs font-medium text-slate-500">Expiration Date</dt>
+                          <dd className="mt-1 font-medium text-slate-900 tabular-nums">
+                            {result.certificate.expiryDate
+                              ? formatDateShort(result.certificate.expiryDate)
+                              : 'No Expiration'}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-medium text-slate-500">
+                            SHA-256 Record Fingerprint
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              copyToClipboard(result.certificate!.documentHash, 'hash')
+                            }
+                            className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
                           >
-                            <span>Website</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4 text-sm">
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">Certificate ID</p>
-                        <p className="mt-1 font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                          {result.certificate.certificateId}
+                            {copiedField === 'hash' ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-700" />
+                                <span className="text-emerald-700">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                <span>Copy Hash</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <p className="mt-1.5 break-all rounded-lg bg-slate-50 px-3 py-2.5 font-mono text-xs text-slate-700">
+                          {result.certificate.documentHash}
                         </p>
                       </div>
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">Issue Date</p>
-                        <p className="mt-1 text-sm font-medium text-slate-900 tabular-nums">
-                          {formatDateShort(result.certificate.issueDate)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">Completion Date</p>
-                        <p className="mt-1 text-sm font-medium text-slate-900 tabular-nums">
-                          {formatDateShort(result.certificate.completionDate)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">Expiration Date</p>
-                        <p className="mt-1 text-sm font-medium text-slate-900 tabular-nums">
-                          {result.certificate.expiryDate
-                            ? formatDateShort(result.certificate.expiryDate)
-                            : 'No Expiration'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div>
-                      <p className="text-xs font-medium text-slate-500">
-                        SHA-256 Record Fingerprint
-                      </p>
-                      <p className="mt-1 break-all rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700">
-                        {result.certificate.documentHash}
-                      </p>
                     </div>
                   </div>
-                </div>
+                </>
               )}
 
               {showDisputeForm && (
                 <form
                   onSubmit={handleDisputeSubmit}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-4"
+                  className="border-t border-slate-200 pt-6 space-y-4"
                 >
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900">
+                    <h3 className="text-sm font-semibold text-slate-950">
                       Report Suspected Record Error or Forgery
                     </h3>
                     <p className="text-xs text-slate-600">
@@ -614,33 +712,34 @@ export function VerifyPortal({
         </section>
       )}
 
-      {/* SECTION 2: HIGH-CONTRAST INSTITUTIONAL TRUST & PROTOCOL SPECIMEN */}
-      <section className="bg-[#0B1220] text-white py-16">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-            <div className="lg:col-span-7 space-y-6">
+      {/* SECTION 2: VERIFICATION CREDENTIALS & AUTHORITATIVE SPECIMEN */}
+      <section className="bg-[#0B1220] py-16 sm:py-20 text-white">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-12">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
+            {/* Editorial Certificate Visual + Verifiable Guarantee Points */}
+            <div className="lg:col-span-6 flex flex-col justify-between space-y-8">
               <div>
                 <p className="text-xs font-semibold tracking-wide text-blue-300">
-                  Institutional Verification Protocol
+                  Verifiable Credential Standard
                 </p>
-                <h2 className="mt-2 text-2xl sm:text-4xl font-bold tracking-tight text-white [text-wrap:balance] leading-tight">
-                  Designed so employers, universities, and regulators never take a PDF on faith.
+                <h2 className="mt-2.5 text-2xl sm:text-4xl font-bold tracking-tight text-white [text-wrap:balance] leading-[1.15]">
+                  Built so employers and registrars never take an offline PDF on faith.
                 </h2>
-                <p className="mt-3 text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
-                  CertiShield separates the printed or exported certificate from the canonical
-                  authority record. Every verification checks live status, issuer authenticity, and
-                  cryptographic payload integrity in one query.
+                <p className="mt-3 text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl">
+                  Paper and PDF certificates are easy to alter locally. CertiShield binds every
+                  award to a server-stored canonical record so verifiers compare exact holder
+                  details, institutional domain ownership, and live revocation status.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-slate-800">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-6 border-t border-slate-800 pt-7">
                 <div className="flex items-start gap-3">
                   <Building2 className="mt-0.5 h-5 w-5 text-blue-400 shrink-0" />
                   <div>
                     <h3 className="text-sm font-semibold text-white">Accredited Issuer Gate</h3>
                     <p className="mt-1 text-xs text-slate-300 leading-relaxed">
-                      Institutions undergo domain and registry approval before minting live
-                      certificates under their official authority.
+                      Every institution verifies email ownership and passes compliance approval
+                      before issuing live credentials.
                     </p>
                   </div>
                 </div>
@@ -649,8 +748,8 @@ export function VerifyPortal({
                   <div>
                     <h3 className="text-sm font-semibold text-white">SHA-256 Digest Binding</h3>
                     <p className="mt-1 text-xs text-slate-300 leading-relaxed">
-                      Holder name, title, issuing body, and issue date generate a verifiable SHA-256
-                      fingerprint exposed on every lookup.
+                      Certificate ID, issuer, legal holder name, title, and issue date generate an
+                      auditable SHA-256 digest.
                     </p>
                   </div>
                 </div>
@@ -659,97 +758,112 @@ export function VerifyPortal({
                   <div>
                     <h3 className="text-sm font-semibold text-white">Instant Revocation Sync</h3>
                     <p className="mt-1 text-xs text-slate-300 leading-relaxed">
-                      When a credential is revoked, every QR link and ID check reflects the
-                      revocation status and reason immediately.
+                      Revoking a certificate updates every printed QR link and ID check immediately
+                      with the official reason.
                     </p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
                   <Lock className="mt-0.5 h-5 w-5 text-blue-400 shrink-0" />
                   <div>
-                    <h3 className="text-sm font-semibold text-white">Immutable Audit History</h3>
+                    <h3 className="text-sm font-semibold text-white">Immutable Audit Trail</h3>
                     <p className="mt-1 text-xs text-slate-300 leading-relaxed">
-                      Certificate IDs and public tokens remain locked forever. Permitted edits log a
-                      mandatory reason and full revision trail.
+                      Certificate identifiers and verification tokens remain locked forever;
+                      authorized corrections retain full history.
                     </p>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Structural Specimen Diagram (No fake names or mock credentials) */}
-            <div className="lg:col-span-5">
-              <div className="rounded-2xl border border-slate-700/80 bg-slate-900/90 p-6 space-y-5">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+            {/* Physical Document Photo + Credential Structure Breakdown */}
+            <div className="lg:col-span-6 flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
+              <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-950">
+                {!deskImgFailed ? (
+                  <img
+                    src={CREDENTIAL_DESK_SRC}
+                    alt="Official embossed certificate with verification QR code and institutional foil seal"
+                    referrerPolicy="no-referrer"
+                    onError={() => setDeskImgFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center p-8 text-slate-300">
+                    <ShieldCheck className="h-12 w-12 text-blue-400" />
+                  </div>
+                )}
+              </div>
+
+              <div className="p-6 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                   <div>
-                    <p className="font-mono text-[11px] uppercase tracking-wider text-blue-300">
-                      Canonical Verification Schema
+                    <p className="text-xs font-semibold text-blue-300">
+                      Canonical Credential Record
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-white">
-                      Authoritative Response Blueprint
+                      Fields Verified on Every Public Lookup
                     </p>
                   </div>
                   <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0" />
                 </div>
 
-                <div className="space-y-3.5 text-xs">
-                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
-                    <span className="text-slate-400">Verification Outcome</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-xs">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+                    <span className="text-slate-400">Live Status</span>
                     <span className="font-mono font-semibold text-emerald-300">
                       Valid · Revoked · Expired
                     </span>
                   </div>
-                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
-                    <span className="text-slate-400">Certificate Identifier</span>
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+                    <span className="text-slate-400">Identifier</span>
                     <span className="font-mono text-slate-200">CS-YYYY-ORGXXXXXX</span>
                   </div>
-                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
-                    <span className="text-slate-400">Holder & Credential</span>
-                    <span className="font-mono text-slate-200">Canonical Legal Name & Title</span>
-                  </div>
-                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
                     <span className="text-slate-400">Issuing Authority</span>
-                    <span className="font-mono text-slate-200">Approved Org + Verified Domain</span>
+                    <span className="font-mono text-slate-200">Approved Org + Domain</span>
                   </div>
-                  <div>
-                    <span className="text-slate-400 block mb-1.5">
-                      Cryptographic Integrity Digest
-                    </span>
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-[11px] text-blue-200">
-                      SHA256(id + issuer + holder + title + issueDate)
-                    </div>
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+                    <span className="text-slate-400">Recipient & Title</span>
+                    <span className="font-mono text-slate-200">Legal Name & Award</span>
                   </div>
                 </div>
 
-                <p className="text-[11px] leading-relaxed text-slate-400 pt-1">
-                  Structural format preview. Every live verification query resolves against active
-                  registry records in real time.
-                </p>
+                <div className="rounded-lg bg-slate-950/90 px-3.5 py-2.5 font-mono text-[11px] text-blue-200">
+                  SHA256(certificateId + issuer + holderName + title + issueDate)
+                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* SECTION 3: FOUR-STEP VERIFICATION LIFECYCLE */}
+      {/* SECTION 3: FOUR-STAGE REAL-WORLD VERIFICATION WORKFLOW */}
       <section id="architecture-section" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center rounded-2xl border border-slate-200 bg-white p-6 sm:p-10">
-          <div className="lg:col-span-4">
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 aspect-square max-w-[280px] mx-auto flex items-center justify-center">
-              {!sealImgFailed ? (
-                <img
-                  src="/src/assets/images/certishield_seal_emblem_1796212978962.jpg"
-                  alt="CertiShield cryptographic verification seal"
-                  referrerPolicy="no-referrer"
-                  onError={() => setSealImgFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <ShieldCheck className="h-16 w-16 text-blue-700" />
-              )}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="lg:col-span-5 relative min-h-[280px] bg-slate-900">
+            {!scanImgFailed ? (
+              <img
+                src={VERIFIER_SCAN_SRC}
+                alt="Employer scanning a printed diploma QR code to verify credential authenticity"
+                referrerPolicy="no-referrer"
+                onError={() => setScanImgFailed(true)}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center p-10 text-slate-200">
+                <QrCode className="h-14 w-14 text-blue-400" />
+              </div>
+            )}
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 via-slate-950/50 to-transparent p-6 text-white">
+              <p className="text-xs font-semibold text-blue-200">Employer & Registrar Workflow</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-100">
+                One camera scan opens the live verification dossier—confirming authenticity before
+                hiring or university admission.
+              </p>
             </div>
           </div>
-          <div className="lg:col-span-8 space-y-6">
+
+          <div className="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-center space-y-6">
             <div>
               <p className="text-xs font-semibold tracking-wide text-blue-700">
                 End-to-End Accountability
@@ -759,33 +873,34 @@ export function VerifyPortal({
               </h2>
               <p className="mt-2.5 text-sm text-slate-600 leading-relaxed max-w-2xl">
                 A structured four-stage lifecycle protects credential holders, employers, and
-                issuing institutions against forgery and stale records.
+                issuing institutions against document tampering and stale records.
               </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 border-t border-slate-200/80 pt-6">
               <div>
-                <p className="text-sm font-semibold text-slate-900">01. Institution Onboarding</p>
+                <p className="text-sm font-semibold text-slate-950">01. Institution Onboarding</p>
                 <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
                   Organizations verify their official email ownership and undergo administrative
                   review before receiving issuance privileges.
                 </p>
               </div>
               <div>
-                <p className="text-sm font-semibold text-slate-900">02. Fingerprinted Issuance</p>
+                <p className="text-sm font-semibold text-slate-950">02. Fingerprinted Issuance</p>
                 <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
                   Authorized registrars and operators issue credentials with unique IDs, secure QR
                   tokens, and deterministic SHA-256 digests.
                 </p>
               </div>
               <div>
-                <p className="text-sm font-semibold text-slate-900">03. Frictionless Inspection</p>
+                <p className="text-sm font-semibold text-slate-950">03. Frictionless Inspection</p>
                 <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
                   Employers scan the printed QR code or enter the Certificate ID to inspect the
-                  authoritative record—no login or fee required.
+                  authoritative record—no account or fee required.
                 </p>
               </div>
               <div>
-                <p className="text-sm font-semibold text-slate-900">04. Discrepancy & Revocation</p>
+                <p className="text-sm font-semibold text-slate-950">04. Discrepancy & Revocation</p>
                 <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
                   Suspected forgeries can be flagged directly from any lookup result, and revoked
                   credentials update publicly in real time.
@@ -797,16 +912,16 @@ export function VerifyPortal({
       </section>
 
       {/* SECTION 4: PACKAGES & QUOTA TIERS (EMBEDDED ON PUBLIC PAGE) */}
-      <section id="packages-section" className="border-t border-slate-200 bg-white py-4">
+      <section id="packages-section" className="border-t border-b border-slate-200 bg-white py-4">
         <PackagesView
           currentOrg={currentOrg}
           isOrgAdmin={isOrgAdmin}
           onSelectTierForRegistration={onSelectTierForRegistration}
-          onUpgradeOrgTier={onUpgradeOrgTier}
+          onOrganizationUpdated={onOrganizationUpdated}
         />
       </section>
 
-      {/* SECTION 5: VERIFICATION STANDARDS & INSTITUTIONAL CTA */}
+      {/* SECTION 5: INSTITUTIONAL ONBOARDING & VERIFICATION FAQ */}
       <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start rounded-2xl border border-slate-200 bg-white p-6 sm:p-10">
           <div className="lg:col-span-5 space-y-3">
@@ -817,8 +932,8 @@ export function VerifyPortal({
               Ready to issue tamper-evident credentials for your institution?
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Start on the free Starter 50 trial tier or select a scaling package, register your
-              institution, and submit your organization for review in minutes.
+              Start on the free Starter 50 trial tier or select a credit package, verify your
+              institution domain, and issue your first credential in minutes.
             </p>
             <div className="pt-2 flex flex-wrap gap-3">
               <button
@@ -839,28 +954,28 @@ export function VerifyPortal({
             </div>
           </div>
 
-          <div className="lg:col-span-7 divide-y divide-slate-100 border-t lg:border-t-0 lg:border-l border-slate-100 pt-6 lg:pt-0 lg:pl-8">
+          <div className="lg:col-span-7 divide-y divide-slate-200/80 border-t lg:border-t-0 lg:border-l border-slate-200/80 pt-6 lg:pt-0 lg:pl-8">
             <div className="pb-4">
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-sm font-semibold text-slate-950">
                 How does QR verification prevent altered PDF certificates?
               </h3>
               <p className="mt-1 text-xs text-slate-600 leading-relaxed">
-                Each QR code points to a unique server verification token. Verifiers see the
-                authoritative holder name, title, issue date, and SHA-256 fingerprint directly from
-                the registry alongside comparison guidance.
+                Each QR code resolves to a unique server verification token. Verifiers see the
+                canonical holder name, title, issue date, and SHA-256 fingerprint directly from the
+                registry alongside comparison guidance.
               </p>
             </div>
             <div className="py-4">
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-sm font-semibold text-slate-950">
                 Can organizations invite multiple issuing staff?
               </h3>
               <p className="mt-1 text-xs text-slate-600 leading-relaxed">
                 Yes. Organization Administrators can provision and deactivate Certificate Operator
-                seats scoped strictly to their own institution, bounded by their chosen quota tier.
+                seats scoped strictly to their own institution, bounded by their chosen credit tier.
               </p>
             </div>
             <div className="pt-4">
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-sm font-semibold text-slate-950">
                 What happens if an employer spots a discrepancy?
               </h3>
               <p className="mt-1 text-xs text-slate-600 leading-relaxed">

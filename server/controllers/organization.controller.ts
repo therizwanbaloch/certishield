@@ -62,7 +62,8 @@ export async function getOrgOverview(req: AuthenticatedRequest, res: Response): 
       verificationCount,
       openDisputes,
       activeOperators: operatorCount,
-      remainingQuota: Math.max(0, org.certificateQuota - org.certificatesUsed),
+      remainingQuota: org.isUnlimited ? null : Math.max(0, org.certificateQuota - org.certificatesUsed),
+      isUnlimited: Boolean(org.isUnlimited),
     },
     recentAudit,
   });
@@ -138,41 +139,17 @@ export async function changeOrgSubscription(req: AuthenticatedRequest, res: Resp
     return;
   }
 
-  if (requestedTier.quota < org.certificatesUsed) {
-    res.status(400).json({
-      error: `Cannot switch to ${requestedTier.id} (${requestedTier.quota} cap) because ${org.certificatesUsed} certificates are already issued.`,
+  if (requestedTier.priceMonthly > 0) {
+    res.status(402).json({
+      error: `${requestedTier.name} requires completed payment verification via Razorpay or Local Transfer (Easypaisa / JazzCash / Bank) before credits are activated.`,
+      code: 'PAYMENT_REQUIRED',
     });
     return;
   }
 
-  const previousTier = org.packageTier;
-  org.packageTier = requestedTier.id;
-  org.certificateQuota = requestedTier.quota;
-  await org.save();
-
-  await AuditLog.create({
-    actorUserId: req.authUser!.userId,
-    actorEmail: req.authUser!.email,
-    actorRole: req.authUser!.role,
-    organizationId: org._id,
-    action: 'PACKAGE_UPGRADED',
-    targetType: 'Organization',
-    targetId: String(org._id),
-    summary: `Changed quota package from ${previousTier} to ${requestedTier.id} (${requestedTier.quota} certificates).`,
-    before: { packageTier: previousTier },
-    after: { packageTier: requestedTier.id, certificateQuota: requestedTier.quota },
+  res.status(400).json({
+    error: 'Starter 50 is a one-time free trial allocation. Select a renewable credit package to add more certificate credits.',
   });
-
-  await dispatchTransactionalEmail({
-    recipientEmail: org.contactEmail,
-    organizationId: org._id,
-    template: 'PACKAGE_UPGRADED',
-    subject: `CertiShield Package Updated: ${requestedTier.id}`,
-    textBody: `Your organization ${org.name} is now on the ${requestedTier.id} package with ${requestedTier.quota} total certificate capacity.`,
-    bodySummary: `Package switched from ${previousTier} to ${requestedTier.id}.`,
-  });
-
-  res.json({ organization: org, tier: requestedTier });
 }
 
 export async function rotatePartnerApiKey(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -184,7 +161,7 @@ export async function rotatePartnerApiKey(req: AuthenticatedRequest, res: Respon
   const tier = getPackageTier(org.packageTier);
   if (!tier.partnerApi) {
     res.status(403).json({
-      error: 'Partner REST API keys require Scale 500 or Enterprise 1000+ package.',
+      error: 'Partner REST API keys require Scale 500 or Enterprise Unlimited package.',
     });
     return;
   }

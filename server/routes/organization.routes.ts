@@ -18,6 +18,16 @@ import {
   updateOrgDispute,
   updateOrgProfile,
 } from '../controllers/organization.controller.ts';
+import {
+  createOrgWalletRequest,
+  createPaddleTransaction,
+  createRazorpayOrder,
+  listOrgPayments,
+  listOrgWalletRequests,
+  submitLocalPayment,
+  verifyPaddleTransaction,
+  verifyRazorpayPayment,
+} from '../controllers/payment.controller.ts';
 import { requireAuth, requireRole, safeHandler } from '../middlewares/index.ts';
 
 export function createOrganizationRoutes() {
@@ -72,6 +82,46 @@ export function createOrganizationRoutes() {
     '/subscription',
     requireRole('Organization Administrator'),
     safeHandler(changeOrgSubscription)
+  );
+  router.get(
+    '/payments',
+    requireRole('Organization Administrator'),
+    safeHandler(listOrgPayments)
+  );
+  router.post(
+    '/payments/paddle/order',
+    requireRole('Organization Administrator'),
+    safeHandler(createPaddleTransaction)
+  );
+  router.post(
+    '/payments/paddle/verify',
+    requireRole('Organization Administrator'),
+    safeHandler(verifyPaddleTransaction)
+  );
+  router.post(
+    '/payments/razorpay/order',
+    requireRole('Organization Administrator'),
+    safeHandler(createRazorpayOrder)
+  );
+  router.post(
+    '/payments/razorpay/verify',
+    requireRole('Organization Administrator'),
+    safeHandler(verifyRazorpayPayment)
+  );
+  router.post(
+    '/payments/local',
+    requireRole('Organization Administrator'),
+    safeHandler(submitLocalPayment)
+  );
+  router.get(
+    '/wallet-requests',
+    requireRole('Organization Administrator'),
+    safeHandler(listOrgWalletRequests)
+  );
+  router.post(
+    '/wallet-requests',
+    requireRole('Organization Administrator'),
+    safeHandler(createOrgWalletRequest)
   );
   router.post(
     '/api-key',

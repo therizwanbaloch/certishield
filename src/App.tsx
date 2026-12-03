@@ -97,14 +97,6 @@ export default function App() {
     navigateToPublic('auth');
   };
 
-  const handleUpgradeOrgTier = async (tierId: PackageTierId) => {
-    const res = await apiRequest<{ organization: Organization }>('/org/subscription', {
-      method: 'POST',
-      body: { packageTier: tierId },
-    });
-    setOrganization(res.organization);
-  };
-
   // Dedicated unlisted Admin Portal route (/admin-portal)
   if (adminRoute) {
     return (
@@ -149,7 +141,7 @@ export default function App() {
             navigateToPublic('auth');
           }}
           onSelectTierForRegistration={handleSelectTierForRegistration}
-          onUpgradeOrgTier={handleUpgradeOrgTier}
+          onOrganizationUpdated={setOrganization}
         />
       );
     }
@@ -160,7 +152,7 @@ export default function App() {
           currentOrg={organization}
           isOrgAdmin={user?.role === 'Organization Administrator'}
           onSelectTierForRegistration={handleSelectTierForRegistration}
-          onUpgradeOrgTier={handleUpgradeOrgTier}
+          onOrganizationUpdated={setOrganization}
         />
       );
     }
@@ -224,11 +216,11 @@ export default function App() {
       <div className="flex-1">{renderMainContent()}</div>
 
       <footer className="no-print border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col sm:flex-row items-center justify-between gap-4 px-4 py-6 sm:px-6 lg:px-8 text-xs text-slate-500">
+        <div className="mx-auto flex max-w-7xl flex-col sm:flex-row items-center justify-between gap-4 px-4 py-7 sm:px-6 lg:px-8 text-xs text-slate-500">
           <div className="flex items-center gap-3">
-            <BrandLogo />
+            <BrandLogo size="sm" />
             <span className="text-slate-300" aria-hidden="true">
-              |
+              ·
             </span>
             <span>Institutional Credential Verification Platform</span>
           </div>
@@ -236,23 +228,23 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateToPublic('verify', 'verify-section')}
-              className="hover:text-slate-900"
+              className="hover:text-slate-950 whitespace-nowrap"
             >
               Verify Credential
             </button>
             <button
               type="button"
               onClick={() => navigateToPublic('verify', 'architecture-section')}
-              className="hover:text-slate-900"
+              className="hover:text-slate-950 whitespace-nowrap"
             >
-              Trust Architecture
+              How It Works
             </button>
             <button
               type="button"
               onClick={() => navigateToPublic('verify', 'packages-section')}
-              className="hover:text-slate-900"
+              className="hover:text-slate-950 whitespace-nowrap"
             >
-              Quota Packages
+              Packages
             </button>
             <button
               type="button"
@@ -260,9 +252,9 @@ export default function App() {
                 setAuthInitialMode('register');
                 navigateToPublic('auth');
               }}
-              className="hover:text-slate-900"
+              className="hover:text-slate-950 whitespace-nowrap"
             >
-              Register Organization
+              Register Institution
             </button>
           </div>
         </div>

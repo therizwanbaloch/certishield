@@ -81,9 +81,9 @@ export async function issueCertificate(req: AuthenticatedRequest, res: Response)
     });
     return;
   }
-  if (org.certificatesUsed >= org.certificateQuota) {
+  if (!org.isUnlimited && org.certificatesUsed >= org.certificateQuota) {
     res.status(403).json({
-      error: `Certificate quota reached (${org.certificatesUsed}/${org.certificateQuota} on ${org.packageTier}). Upgrade your package tier to issue more certificates.`,
+      error: `Certificate credits exhausted (${org.certificatesUsed}/${org.certificateQuota} used on ${org.packageTier}). Renew or upgrade your credit package in Quota & Billing to continue issuing certificates.`,
     });
     return;
   }
@@ -191,7 +191,7 @@ export async function issueCertificateBatch(req: AuthenticatedRequest, res: Resp
   const tier = getPackageTier(org.packageTier);
   if (!tier.batchCsv) {
     res.status(403).json({
-      error: 'Batch CSV issuance requires Growth 100, Scale 500, or Enterprise 1000+ tier.',
+      error: 'Batch CSV issuance requires Growth 100, Scale 500, or Enterprise Unlimited tier.',
     });
     return;
   }
@@ -202,12 +202,14 @@ export async function issueCertificateBatch(req: AuthenticatedRequest, res: Resp
     return;
   }
 
-  const remaining = org.certificateQuota - org.certificatesUsed;
-  if (rows.length > remaining) {
-    res.status(403).json({
-      error: `Batch size (${rows.length}) exceeds your remaining quota (${remaining}). Upgrade your package tier or reduce batch rows.`,
-    });
-    return;
+  if (!org.isUnlimited) {
+    const remaining = org.certificateQuota - org.certificatesUsed;
+    if (rows.length > remaining) {
+      res.status(403).json({
+        error: `Batch size (${rows.length}) exceeds your remaining certificate credits (${remaining}). Purchase or renew credits to continue.`,
+      });
+      return;
+    }
   }
 
   const created: string[] = [];

@@ -5,14 +5,21 @@ export type UserRole =
 
 export type OrgStatus = 'Pending' | 'Approved' | 'Rejected' | 'Suspended';
 
-export type PackageTierId = 'Starter 50' | 'Growth 100' | 'Scale 500' | 'Enterprise 1000+';
+export type PackageTierId =
+  | 'Starter 50'
+  | 'Growth 100'
+  | 'Scale 500'
+  | 'Enterprise Unlimited'
+  | 'Enterprise 1000+';
 
 export interface PackageTier {
   id: PackageTierId;
   name: string;
   targetAudience: string;
   quota: number;
+  isUnlimited: boolean;
   priceMonthly: number;
+  pricePkr: number;
   priceLabel: string;
   maxOperators: number | null;
   batchCsv: boolean;
@@ -46,7 +53,97 @@ export interface Organization {
   packageTier: PackageTierId;
   certificateQuota: number;
   certificatesUsed: number;
+  isUnlimited?: boolean;
+  pendingRequestedTier?: string;
   partnerApiKeyPrefix?: string;
+  createdAt: string;
+}
+
+export type LocalProvider = string;
+
+export interface LocalPaymentMethod {
+  methodId: string;
+  provider: LocalProvider;
+  accountTitle: string;
+  accountNumber: string;
+  bankName: string;
+  instructions: string;
+  isActive: boolean;
+  qrPayload: string;
+  qrDataUrl: string;
+}
+
+export interface WalletRequest {
+  _id: string;
+  organizationId: string;
+  organizationName: string;
+  requestedByEmail: string;
+  requestedWalletName: string;
+  packageTier: string;
+  userMessage: string;
+  status: 'Pending' | 'Allowed' | 'Declined';
+  adminAccountTitle: string;
+  adminAccountNumber: string;
+  adminBankName: string;
+  adminInstructions: string;
+  qrPayload: string;
+  qrDataUrl: string;
+  publishedPublicly: boolean;
+  adminNote: string;
+  respondedByEmail: string;
+  respondedAt: string | null;
+  createdAt: string;
+}
+
+export interface PublicPaymentMethodsResponse {
+  paddleEnabled: boolean;
+  paddleConfigured: boolean;
+  paddleEnvironment: 'sandbox' | 'production';
+  paddleClientToken: string;
+  razorpayEnabled: boolean;
+  razorpayConfigured: boolean;
+  adminContactEmail: string;
+  localMethods: LocalPaymentMethod[];
+}
+
+export interface AdminPaymentSettingsResponse {
+  adminContactEmail: string;
+  paddleEnabled: boolean;
+  paddleConfigured: boolean;
+  paddleEnvironment: 'sandbox' | 'production';
+  razorpayEnabled: boolean;
+  razorpayConfigured: boolean;
+  localMethods: LocalPaymentMethod[];
+}
+
+export interface PaymentOrder {
+  _id: string;
+  orderRef: string;
+  organizationId: string;
+  organizationName: string;
+  requestedByEmail: string;
+  packageTier: PackageTierId;
+  creditsToGrant: number;
+  grantsUnlimited: boolean;
+  amountUsd: number;
+  amountPkr: number;
+  gateway: 'paddle' | 'razorpay' | 'local';
+  status: 'Created' | 'Pending Verification' | 'Verified' | 'Rejected';
+  paddleTransactionId?: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  localMethodId?: string;
+  walletRequestId?: string;
+  localProvider?: string;
+  localAccountTitle?: string;
+  localAccountNumber?: string;
+  senderName?: string;
+  senderAccount?: string;
+  transactionId?: string;
+  receiptNotes?: string;
+  adminNote?: string;
+  verifiedByEmail?: string;
+  verifiedAt?: string | null;
   createdAt: string;
 }
 

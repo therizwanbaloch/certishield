@@ -1,28 +1,55 @@
 import {
   Building2,
   CheckCircle2,
+  CreditCard,
   FileSearch,
   Flag,
   Mail,
+  MessageSquare,
+  Plus,
+  QrCode,
+  Save,
   Search,
+  Settings,
   ShieldAlert,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { apiRequest, formatDateTimeShort } from '../lib/api';
 import type {
+  AdminPaymentSettingsResponse,
   AuditLogEntry,
   AuthUser,
   DisputeReport,
+  LocalPaymentMethod,
   NotificationLogEntry,
   Organization,
+  PaymentOrder,
+  WalletRequest,
 } from '../types';
 
-type AdminTab = 'organizations' | 'audit' | 'disputes' | 'notifications';
+type AdminTab =
+  | 'organizations'
+  | 'payments'
+  | 'wallet-requests'
+  | 'payment-settings'
+  | 'audit'
+  | 'disputes'
+  | 'notifications';
 
 interface AdminConsoleProps {
   user: AuthUser;
 }
+
+const PRESET_LOCAL_PROVIDERS = [
+  'Easypaisa',
+  'JazzCash',
+  'Bank Transfer',
+  'SadaPay',
+  'NayaPay',
+  'UPaisa',
+];
 
 export function AdminConsole({ user }: AdminConsoleProps) {
   const [tab, setTab] = useState<AdminTab>('organizations');
@@ -45,12 +72,50 @@ export function AdminConsole({ user }: AdminConsoleProps) {
   const [disputes, setDisputes] = useState<DisputeReport[]>([]);
   const [notifications, setNotifications] = useState<NotificationLogEntry[]>([]);
 
+  // Org Rejection / Suspension modal
   const [statusModalOrg, setStatusModalOrg] = useState<{
     org: Organization;
     targetStatus: 'Rejected' | 'Suspended';
   } | null>(null);
   const [statusReason, setStatusReason] = useState('');
   const [statusErr, setStatusErr] = useState('');
+
+  // Payments Queue state
+  const [paymentOrders, setPaymentOrders] = useState<PaymentOrder[]>([]);
+  const [paymentFilter, setPaymentFilter] = useState('Pending Verification');
+  const [processingPaymentId, setProcessingPaymentId] = useState<string | null>(null);
+  const [rejectModalOrder, setRejectModalOrder] = useState<PaymentOrder | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [paymentErr, setPaymentErr] = useState('');
+
+  // Custom Wallet Requests state
+  const [walletRequests, setWalletRequests] = useState<WalletRequest[]>([]);
+  const [walletFilter, setWalletFilter] = useState('Pending');
+  const [allowModalReq, setAllowModalReq] = useState<WalletRequest | null>(null);
+  const [allowForm, setAllowForm] = useState({
+    accountTitle: '',
+    accountNumber: '',
+    bankName: '',
+    instructions: '',
+    adminNote: '',
+    publishPublicly: false,
+  });
+  const [declineModalReq, setDeclineModalReq] = useState<WalletRequest | null>(null);
+  const [declineReason, setDeclineReason] = useState('');
+  const [walletActionErr, setWalletActionErr] = useState('');
+  const [processingWalletId, setProcessingWalletId] = useState<string | null>(null);
+
+  // Payment Settings state (Admin email, Paddle Intl, Razorpay India, local QR accounts)
+  const [adminContactEmail, setAdminContactEmail] = useState('');
+  const [paddleEnabled, setPaddleEnabled] = useState(true);
+  const [paddleConfigured, setPaddleConfigured] = useState(false);
+  const [paddleEnvironment, setPaddleEnvironment] = useState<'sandbox' | 'production'>('sandbox');
+  const [razorpayEnabled, setRazorpayEnabled] = useState(true);
+  const [razorpayConfigured, setRazorpayConfigured] = useState(false);
+  const [localMethods, setLocalMethods] = useState<LocalPaymentMethod[]>([]);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsErr, setSettingsErr] = useState('');
+  const [settingsMsg, setSettingsMsg] = useState('');
 
   const loadAdminOverview = useCallback(async () => {
     const res = await apiRequest<{ stats: typeof stats }>('/admin/overview');
@@ -64,6 +129,32 @@ export function AdminConsole({ user }: AdminConsoleProps) {
     );
     setOrgs(res.organizations);
   }, [orgStatusFilter]);
+
+  const loadPaymentOrders = useCallback(async () => {
+    const params =
+      paymentFilter !== 'All' ? `?status=${encodeURIComponent(paymentFilter)}` : '';
+    const res = await apiRequest<{ orders: PaymentOrder[] }>(`/admin/payments${params}`);
+    setPaymentOrders(res.orders);
+  }, [paymentFilter]);
+
+  const loadWalletRequests = useCallback(async () => {
+    const params = walletFilter !== 'All' ? `?status=${encodeURIComponent(walletFilter)}` : '';
+    const res = await apiRequest<{ requests: WalletRequest[] }>(
+      `/admin/wallet-requests${params}`
+    );
+    setWalletRequests(res.requests);
+  }, [walletFilter]);
+
+  const loadPaymentSettings = useCallback(async () => {
+    const res = await apiRequest<AdminPaymentSettingsResponse>('/admin/payment-settings');
+    setAdminContactEmail(res.adminContactEmail || '');
+    setPaddleEnabled(res.paddleEnabled);
+    setPaddleConfigured(res.paddleConfigured);
+    setPaddleEnvironment(res.paddleEnvironment);
+    setRazorpayEnabled(res.razorpayEnabled);
+    setRazorpayConfigured(res.razorpayConfigured);
+    setLocalMethods(res.localMethods || []);
+  }, []);
 
   const loadAuditLogs = useCallback(async () => {
     const params = new URLSearchParams();
@@ -81,6 +172,9 @@ export function AdminConsole({ user }: AdminConsoleProps) {
 
   useEffect(() => {
     if (tab === 'organizations') void loadOrganizations();
+    else if (tab === 'payments') void loadPaymentOrders();
+    else if (tab === 'wallet-requests') void loadWalletRequests();
+    else if (tab === 'payment-settings') void loadPaymentSettings();
     else if (tab === 'audit') void loadAuditLogs();
     else if (tab === 'disputes') {
       apiRequest<{ disputes: DisputeReport[] }>('/admin/disputes')
@@ -91,7 +185,14 @@ export function AdminConsole({ user }: AdminConsoleProps) {
         .then((r) => setNotifications(r.notifications))
         .catch(() => {});
     }
-  }, [tab, loadOrganizations, loadAuditLogs]);
+  }, [
+    tab,
+    loadOrganizations,
+    loadPaymentOrders,
+    loadWalletRequests,
+    loadPaymentSettings,
+    loadAuditLogs,
+  ]);
 
   const handleQuickOrgStatus = async (orgId: string, status: 'Approved' | 'Pending') => {
     await apiRequest(`/admin/organizations/${orgId}/status`, {
@@ -118,6 +219,185 @@ export function AdminConsole({ user }: AdminConsoleProps) {
     }
   };
 
+  const handleVerifyPayment = async (orderId: string) => {
+    setPaymentErr('');
+    setProcessingPaymentId(orderId);
+    try {
+      await apiRequest(`/admin/payments/${orderId}/verify`, {
+        method: 'PATCH',
+        body: { action: 'verify' },
+      });
+      await Promise.all([loadPaymentOrders(), loadOrganizations()]);
+    } catch (err) {
+      setPaymentErr(err instanceof Error ? err.message : 'Unable to verify payment.');
+    } finally {
+      setProcessingPaymentId(null);
+    }
+  };
+
+  const handleRejectPayment = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!rejectModalOrder) return;
+    setPaymentErr('');
+    setProcessingPaymentId(rejectModalOrder._id);
+    try {
+      await apiRequest(`/admin/payments/${rejectModalOrder._id}/verify`, {
+        method: 'PATCH',
+        body: { action: 'reject', note: rejectReason },
+      });
+      setRejectModalOrder(null);
+      setRejectReason('');
+      await loadPaymentOrders();
+    } catch (err) {
+      setPaymentErr(err instanceof Error ? err.message : 'Unable to reject payment.');
+    } finally {
+      setProcessingPaymentId(null);
+    }
+  };
+
+  const handleAllowWalletSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!allowModalReq) return;
+    setWalletActionErr('');
+    setProcessingWalletId(allowModalReq._id);
+    try {
+      await apiRequest(`/admin/wallet-requests/${allowModalReq._id}/respond`, {
+        method: 'PATCH',
+        body: {
+          action: 'allow',
+          ...allowForm,
+        },
+      });
+      setAllowModalReq(null);
+      setAllowForm({
+        accountTitle: '',
+        accountNumber: '',
+        bankName: '',
+        instructions: '',
+        adminNote: '',
+        publishPublicly: false,
+      });
+      await Promise.all([loadWalletRequests(), loadPaymentSettings()]);
+    } catch (err) {
+      setWalletActionErr(
+        err instanceof Error ? err.message : 'Unable to allow wallet request.'
+      );
+    } finally {
+      setProcessingWalletId(null);
+    }
+  };
+
+  const handleDeclineWalletSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!declineModalReq) return;
+    setWalletActionErr('');
+    setProcessingWalletId(declineModalReq._id);
+    try {
+      await apiRequest(`/admin/wallet-requests/${declineModalReq._id}/respond`, {
+        method: 'PATCH',
+        body: {
+          action: 'decline',
+          adminNote: declineReason,
+        },
+      });
+      setDeclineModalReq(null);
+      setDeclineReason('');
+      await loadWalletRequests();
+    } catch (err) {
+      setWalletActionErr(
+        err instanceof Error ? err.message : 'Unable to decline wallet request.'
+      );
+    } finally {
+      setProcessingWalletId(null);
+    }
+  };
+
+  const handleAddLocalMethod = () => {
+    setLocalMethods((prev) => [
+      ...prev,
+      {
+        methodId: '',
+        provider: 'Easypaisa',
+        accountTitle: '',
+        accountNumber: '',
+        bankName: '',
+        instructions: '',
+        isActive: true,
+        qrPayload: '',
+        qrDataUrl: '',
+      },
+    ]);
+  };
+
+  const handleUpdateLocalMethod = (
+    index: number,
+    patch: Partial<LocalPaymentMethod>
+  ) => {
+    setLocalMethods((prev) =>
+      prev.map((item, idx) =>
+        idx === index
+          ? {
+              ...item,
+              ...patch,
+              qrDataUrl:
+                patch.provider !== undefined ||
+                patch.accountTitle !== undefined ||
+                patch.accountNumber !== undefined ||
+                patch.bankName !== undefined
+                  ? ''
+                  : item.qrDataUrl,
+            }
+          : item
+      )
+    );
+  };
+
+  const handleRemoveLocalMethod = (index: number) => {
+    setLocalMethods((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleSavePaymentSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    setSettingsErr('');
+    setSettingsMsg('');
+    setSavingSettings(true);
+    try {
+      const res = await apiRequest<AdminPaymentSettingsResponse>('/admin/payment-settings', {
+        method: 'PUT',
+        body: {
+          adminContactEmail,
+          paddleEnabled,
+          razorpayEnabled,
+          localMethods: localMethods.map((m) => ({
+            methodId: m.methodId,
+            provider: m.provider,
+            accountTitle: m.accountTitle,
+            accountNumber: m.accountNumber,
+            bankName: m.bankName,
+            instructions: m.instructions,
+            isActive: m.isActive,
+          })),
+        },
+      });
+      setAdminContactEmail(res.adminContactEmail);
+      setPaddleEnabled(res.paddleEnabled);
+      setPaddleConfigured(res.paddleConfigured);
+      setPaddleEnvironment(res.paddleEnvironment);
+      setRazorpayEnabled(res.razorpayEnabled);
+      setRazorpayConfigured(res.razorpayConfigured);
+      setLocalMethods(res.localMethods);
+      setSettingsMsg(
+        'Payment configuration saved and live QR codes updated for all local accounts.'
+      );
+    } catch (err) {
+      setSettingsErr(
+        err instanceof Error ? err.message : 'Unable to save payment configuration.'
+      );
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
   const handleUpdateDispute = async (id: string, status: DisputeReport['status']) => {
     await apiRequest(`/admin/disputes/${id}`, {
       method: 'PATCH',
@@ -135,7 +415,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
           System Administrator Governance Console
         </p>
         <h1 className="mt-1 text-2xl font-bold text-slate-950">
-          Registry Approval, Audit Logs & Dispute Triage
+          Registry Approvals, Payment Verification & Audit Logs
         </h1>
         <p className="mt-1 text-xs text-slate-600">Signed in as {user.email}</p>
       </div>
@@ -178,10 +458,13 @@ export function AdminConsole({ user }: AdminConsoleProps) {
       <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 w-fit">
         {(
           [
-            ['organizations', 'Organizations Queue', Building2],
-            ['audit', 'Audit Log Viewer', FileSearch],
-            ['disputes', 'Disputes Triage', Flag],
-            ['notifications', 'Email Dispatch Log', Mail],
+            ['organizations', 'Organizations', Building2],
+            ['payments', 'Payments Queue', CreditCard],
+            ['wallet-requests', 'Wallet Requests', MessageSquare],
+            ['payment-settings', 'Payment Settings', Settings],
+            ['audit', 'Audit Logs', FileSearch],
+            ['disputes', 'Disputes', Flag],
+            ['notifications', 'Email Log', Mail],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
@@ -220,7 +503,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
               <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3">Organization</th>
-                  <th className="px-5 py-3">Tier & Quota</th>
+                  <th className="px-5 py-3">Credits & Tier</th>
                   <th className="px-5 py-3">Status</th>
                   <th className="px-5 py-3 text-right">Governance Action</th>
                 </tr>
@@ -237,7 +520,9 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                     <td className="px-5 py-3.5 tabular-nums">
                       <p className="font-medium text-slate-900">{o.packageTier}</p>
                       <p className="text-slate-500">
-                        {o.certificatesUsed} / {o.certificateQuota} used
+                        {o.isUnlimited
+                          ? `${o.certificatesUsed} issued · Unlimited`
+                          : `${o.certificatesUsed} / ${o.certificateQuota} used`}
                       </p>
                     </td>
                     <td className="px-5 py-3.5">
@@ -305,6 +590,538 @@ export function AdminConsole({ user }: AdminConsoleProps) {
         </div>
       )}
 
+      {/* PAYMENTS VERIFICATION QUEUE */}
+      {tab === 'payments' && (
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-950">
+                Local & Online Credit Payment Orders
+              </h2>
+              <p className="text-xs text-slate-500">
+                Verify local wallet & bank transfer receipts to credit organizations.
+              </p>
+            </div>
+            <select
+              value={paymentFilter}
+              onChange={(e) => setPaymentFilter(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
+            >
+              <option value="Pending Verification">Pending Verification</option>
+              <option value="Verified">Verified</option>
+              <option value="Rejected">Rejected</option>
+              <option value="All">All Orders</option>
+            </select>
+          </div>
+
+          {paymentErr && (
+            <div className="mx-6 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+              {paymentErr}
+            </div>
+          )}
+
+          {paymentOrders.length === 0 ? (
+            <p className="p-6 text-xs text-slate-500">
+              No payment orders matching filter &quot;{paymentFilter}&quot;.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {paymentOrders.map((order) => (
+                <div
+                  key={order._id}
+                  className="p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono font-bold text-slate-950">{order.orderRef}</span>
+                      <span
+                        className={`font-semibold ${
+                          order.status === 'Verified'
+                            ? 'text-emerald-700'
+                            : order.status === 'Pending Verification'
+                              ? 'text-amber-700'
+                              : order.status === 'Rejected'
+                                ? 'text-red-700'
+                                : 'text-slate-600'
+                        }`}
+                      >
+                        {order.status}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="font-semibold text-slate-900">{order.organizationName}</span>
+                    </div>
+
+                    <p className="text-slate-700 tabular-nums">
+                      <strong>{order.packageTier}</strong> (
+                      {order.grantsUnlimited
+                        ? 'Unlimited Credits'
+                        : `+${order.creditsToGrant.toLocaleString()} Credits`}
+                      ) · PKR {order.amountPkr.toLocaleString()} (${order.amountUsd})
+                    </p>
+
+                    {order.gateway === 'local' ? (
+                      <p className="text-slate-600">
+                        {order.localProvider} ({order.localAccountNumber}) · Sender:{' '}
+                        <strong>{order.senderName}</strong> ({order.senderAccount}) · TID:{' '}
+                        <strong className="font-mono text-slate-950">{order.transactionId}</strong>
+                      </p>
+                    ) : order.gateway === 'paddle' ? (
+                      <p className="text-slate-600">
+                        Paddle International · Transaction:{' '}
+                        <span className="font-mono">{order.paddleTransactionId}</span>
+                      </p>
+                    ) : (
+                      <p className="text-slate-600">
+                        Razorpay India · Order:{' '}
+                        <span className="font-mono">{order.razorpayOrderId}</span>
+                        {order.razorpayPaymentId && (
+                          <>
+                            {' '}
+                            · Payment: <span className="font-mono">{order.razorpayPaymentId}</span>
+                          </>
+                        )}
+                      </p>
+                    )}
+
+                    {order.receiptNotes && (
+                      <p className="text-slate-500">Note: {order.receiptNotes}</p>
+                    )}
+                    {order.adminNote && (
+                      <p className="text-red-700 font-medium">Admin Note: {order.adminNote}</p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <span className="font-mono text-slate-400 tabular-nums mr-2">
+                      {formatDateTimeShort(order.createdAt)}
+                    </span>
+                    {order.status === 'Pending Verification' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={processingPaymentId === order._id}
+                          onClick={() => void handleVerifyPayment(order._id)}
+                          className="rounded-lg bg-emerald-700 px-3.5 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+                        >
+                          {processingPaymentId === order._id
+                            ? 'Activating...'
+                            : 'Verify & Activate Credits'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={processingPaymentId === order._id}
+                          onClick={() => {
+                            setRejectModalOrder(order);
+                            setRejectReason('');
+                            setPaymentErr('');
+                          }}
+                          className="rounded-lg border border-red-200 px-3.5 py-2 font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* CUSTOM WALLET PERMISSION REQUESTS */}
+      {tab === 'wallet-requests' && (
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-950">
+                User Custom Wallet & Bank Requests
+              </h2>
+              <p className="text-xs text-slate-500">
+                When an organization asks to pay via an unlisted wallet, allow it and enter your
+                receiving number—an instant QR code is generated for them.
+              </p>
+            </div>
+            <select
+              value={walletFilter}
+              onChange={(e) => setWalletFilter(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
+            >
+              <option value="Pending">Pending Requests</option>
+              <option value="Allowed">Allowed</option>
+              <option value="Declined">Declined</option>
+              <option value="All">All Requests</option>
+            </select>
+          </div>
+
+          {walletRequests.length === 0 ? (
+            <p className="p-6 text-xs text-slate-500">
+              No custom wallet requests matching filter &quot;{walletFilter}&quot;.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {walletRequests.map((reqItem) => (
+                <div
+                  key={reqItem._id}
+                  className="p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-slate-950">
+                        {reqItem.requestedWalletName}
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          reqItem.status === 'Allowed'
+                            ? 'text-emerald-700'
+                            : reqItem.status === 'Pending'
+                              ? 'text-amber-700'
+                              : 'text-red-700'
+                        }`}
+                      >
+                        {reqItem.status}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="font-semibold text-slate-800">
+                        {reqItem.organizationName}
+                      </span>
+                      {reqItem.packageTier && (
+                        <span className="text-slate-500">({reqItem.packageTier})</span>
+                      )}
+                    </div>
+
+                    <p className="text-slate-600">
+                      From: <strong>{reqItem.requestedByEmail}</strong> · {reqItem.userMessage}
+                    </p>
+
+                    {reqItem.status === 'Allowed' && (
+                      <p className="font-mono text-slate-800">
+                        Shared Account: {reqItem.adminAccountTitle} · {reqItem.adminAccountNumber}
+                        {reqItem.adminBankName ? ` (${reqItem.adminBankName})` : ''}
+                        {reqItem.publishedPublicly ? ' · Also Published Publicly' : ''}
+                      </p>
+                    )}
+
+                    {reqItem.adminNote && (
+                      <p className="text-slate-500">Admin Note: {reqItem.adminNote}</p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    {reqItem.status === 'Allowed' && reqItem.qrDataUrl && (
+                      <img
+                        src={reqItem.qrDataUrl}
+                        alt={`${reqItem.requestedWalletName} QR`}
+                        className="h-16 w-16 rounded-lg border border-slate-200 p-1 object-contain bg-white"
+                      />
+                    )}
+                    <span className="font-mono text-slate-400 tabular-nums">
+                      {formatDateTimeShort(reqItem.createdAt)}
+                    </span>
+                    {reqItem.status === 'Pending' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAllowModalReq(reqItem);
+                            setAllowForm({
+                              accountTitle: '',
+                              accountNumber: '',
+                              bankName: '',
+                              instructions: '',
+                              adminNote: '',
+                              publishPublicly: false,
+                            });
+                            setWalletActionErr('');
+                          }}
+                          className="rounded-lg bg-emerald-700 px-3.5 py-2 font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                        >
+                          Allow & Set Number (QR)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeclineModalReq(reqItem);
+                            setDeclineReason('');
+                            setWalletActionErr('');
+                          }}
+                          className="rounded-lg border border-red-200 px-3.5 py-2 font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap"
+                        >
+                          Decline
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* PAYMENT SETTINGS & AUTO QR GENERATOR */}
+      {tab === 'payment-settings' && (
+        <form onSubmit={handleSavePaymentSettings} className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
+            <div>
+              <h2 className="text-base font-bold text-slate-950">
+                International, India & Verification Email Settings
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                Paddle handles international global cards & PayPal (with Pakistan payouts), Razorpay
+                is scoped strictly for India, and local wallets auto-generate live scannable QR
+                codes.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Admin Payment Verification Email
+              </label>
+              <input
+                type="email"
+                value={adminContactEmail}
+                onChange={(e) => setAdminContactEmail(e.target.value)}
+                placeholder="billing@certishield.org"
+                className="w-full max-w-md rounded-xl border border-slate-300 px-3.5 py-2 text-xs text-slate-900"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Shown publicly on checkout and receives wallet requests & local payment alerts.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={paddleEnabled}
+                    onChange={(e) => setPaddleEnabled(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                  />
+                  <span>Enable International Checkout (Paddle)</span>
+                </label>
+                <p className="text-[11px] text-slate-600">
+                  Server Credentials ({paddleEnvironment}):{' '}
+                  <strong className={paddleConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                    {paddleConfigured
+                      ? 'PADDLE_API_KEY & CLIENT_TOKEN Configured'
+                      : 'Add PADDLE_API_KEY & PADDLE_CLIENT_TOKEN in server env'}
+                  </strong>
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={razorpayEnabled}
+                    onChange={(e) => setRazorpayEnabled(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                  />
+                  <span>Enable India Checkout Only (Razorpay)</span>
+                </label>
+                <p className="text-[11px] text-slate-600">
+                  Server Credentials:{' '}
+                  <strong className={razorpayConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                    {razorpayConfigured
+                      ? 'RAZORPAY_KEY_ID & SECRET Configured'
+                      : 'Add RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in server env'}
+                  </strong>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-950">
+                  Local Wallets & Bank Accounts (QR Auto-Generated)
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Enter account title and mobile/IBAN number. Save to generate or update each
+                  account&apos;s scannable payment QR code.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddLocalMethod}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Local Account</span>
+              </button>
+            </div>
+
+            {localMethods.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
+                No local payment accounts added yet. Click &quot;Add Local Account&quot; to add an
+                Easypaisa, JazzCash, or Bank account.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {localMethods.map((method, idx) => (
+                  <div
+                    key={method.methodId || `new-${idx}`}
+                    className="grid grid-cols-1 lg:grid-cols-12 gap-5 rounded-xl border border-slate-200 p-4 bg-slate-50/60"
+                  >
+                    <div className="lg:col-span-9 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Wallet / Provider Name *
+                          </label>
+                          <input
+                            list={`provider-options-${idx}`}
+                            required
+                            value={method.provider}
+                            onChange={(e) =>
+                              handleUpdateLocalMethod(idx, { provider: e.target.value })
+                            }
+                            placeholder="Easypaisa, JazzCash, Bank..."
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                          />
+                          <datalist id={`provider-options-${idx}`}>
+                            {PRESET_LOCAL_PROVIDERS.map((p) => (
+                              <option key={p} value={p} />
+                            ))}
+                          </datalist>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Account Title / Name *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={method.accountTitle}
+                            onChange={(e) =>
+                              handleUpdateLocalMethod(idx, { accountTitle: e.target.value })
+                            }
+                            placeholder="e.g. CertiShield Technologies"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Mobile / Account / IBAN *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={method.accountNumber}
+                            onChange={(e) =>
+                              handleUpdateLocalMethod(idx, { accountNumber: e.target.value })
+                            }
+                            placeholder="03001234567 or PK..."
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Bank Name (for Bank Transfer)
+                          </label>
+                          <input
+                            type="text"
+                            value={method.bankName}
+                            onChange={(e) =>
+                              handleUpdateLocalMethod(idx, { bankName: e.target.value })
+                            }
+                            placeholder="Optional (e.g. Meezan Bank / HBL)"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Checkout Instructions
+                          </label>
+                          <input
+                            type="text"
+                            value={method.instructions}
+                            onChange={(e) =>
+                              handleUpdateLocalMethod(idx, { instructions: e.target.value })
+                            }
+                            placeholder="Include organization name in reference"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={method.isActive}
+                            onChange={(e) =>
+                              handleUpdateLocalMethod(idx, { isActive: e.target.checked })
+                            }
+                            className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                          />
+                          <span>Visible on Public & Checkout Pages</span>
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLocalMethod(idx)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Auto-Generated QR Code Preview */}
+                    <div className="lg:col-span-3 flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-3 text-center">
+                      {method.qrDataUrl ? (
+                        <>
+                          <img
+                            src={method.qrDataUrl}
+                            alt={`${method.provider} QR`}
+                            className="h-32 w-32 object-contain"
+                          />
+                          <p className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                            <QrCode className="h-3 w-3" />
+                            <span>Live QR Generated</span>
+                          </p>
+                        </>
+                      ) : (
+                        <div className="py-6 text-[11px] text-slate-500 space-y-1">
+                          <QrCode className="mx-auto h-7 w-7 text-slate-400" />
+                          <p>Click Save to auto-generate QR code</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {settingsErr && <p className="text-xs font-medium text-red-700">{settingsErr}</p>}
+            {settingsMsg && (
+              <p className="text-xs font-medium text-emerald-700">{settingsMsg}</p>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+              >
+                <Save className="h-4 w-4" />
+                <span>{savingSettings ? 'Saving & Generating QR...' : 'Save Payment Settings'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
       {/* AUDIT LOG VIEWER */}
       {tab === 'audit' && (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
@@ -332,7 +1149,13 @@ export function AdminConsole({ user }: AdminConsoleProps) {
               <option value="CERT_BATCH_ISSUED">CERT_BATCH_ISSUED</option>
               <option value="CERT_CORRECTED">CERT_CORRECTED</option>
               <option value="CERT_REVOKED">CERT_REVOKED</option>
-              <option value="PACKAGE_UPGRADED">PACKAGE_UPGRADED</option>
+              <option value="PAYMENT_VERIFIED_PADDLE">PAYMENT_VERIFIED_PADDLE</option>
+              <option value="PAYMENT_VERIFIED_RAZORPAY">PAYMENT_VERIFIED_RAZORPAY</option>
+              <option value="LOCAL_PAYMENT_SUBMITTED">LOCAL_PAYMENT_SUBMITTED</option>
+              <option value="PAYMENT_VERIFIED_ADMIN">PAYMENT_VERIFIED_ADMIN</option>
+              <option value="PAYMENT_REJECTED_ADMIN">PAYMENT_REJECTED_ADMIN</option>
+              <option value="WALLET_REQUEST_SUBMITTED">WALLET_REQUEST_SUBMITTED</option>
+              <option value="WALLET_REQUEST_ALLOWED">WALLET_REQUEST_ALLOWED</option>
               <option value="DISPUTE_SUBMITTED">DISPUTE_SUBMITTED</option>
             </select>
           </div>
@@ -436,7 +1259,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
         </div>
       )}
 
-      {/* REJECT / SUSPEND REASON MODAL */}
+      {/* REJECT / SUSPEND ORG MODAL */}
       {statusModalOrg && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl">
@@ -479,6 +1302,230 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                   className="rounded-xl bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800"
                 >
                   Confirm {statusModalOrg.targetStatus}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* REJECT PAYMENT REASON MODAL */}
+      {rejectModalOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <h3 className="text-base font-bold text-slate-950">
+                Reject Payment {rejectModalOrder.orderRef}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRejectModalOrder(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleRejectPayment} className="p-6 space-y-4">
+              <p className="text-xs text-slate-700">
+                Provide a clear reason why{' '}
+                <strong>
+                  {rejectModalOrder.localProvider} ({rejectModalOrder.transactionId})
+                </strong>{' '}
+                from <strong>{rejectModalOrder.organizationName}</strong> is being declined.
+              </p>
+              <textarea
+                rows={3}
+                required
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="e.g. Transaction ID not found in statement or amount mismatch"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+              {paymentErr && <p className="text-xs font-medium text-red-700">{paymentErr}</p>}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRejectModalOrder(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={processingPaymentId === rejectModalOrder._id}
+                  className="rounded-xl bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800"
+                >
+                  {processingPaymentId === rejectModalOrder._id ? 'Rejecting...' : 'Reject Payment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ALLOW CUSTOM WALLET & GENERATE QR MODAL */}
+      {allowModalReq && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-950">
+                  Allow {allowModalReq.requestedWalletName}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Requested by {allowModalReq.organizationName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAllowModalReq(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleAllowWalletSubmit} className="p-6 space-y-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                User Message: &quot;{allowModalReq.userMessage}&quot;
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Receiving Account Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={allowForm.accountTitle}
+                    onChange={(e) => setAllowForm({ ...allowForm, accountTitle: e.target.value })}
+                    placeholder="e.g. CertiShield Registry"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Wallet / Account / IBAN Number *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={allowForm.accountNumber}
+                    onChange={(e) => setAllowForm({ ...allowForm, accountNumber: e.target.value })}
+                    placeholder="03XX-XXXXXXX or PK..."
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Bank Name (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={allowForm.bankName}
+                    onChange={(e) => setAllowForm({ ...allowForm, bankName: e.target.value })}
+                    placeholder="Optional"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Instructions (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={allowForm.instructions}
+                    onChange={(e) => setAllowForm({ ...allowForm, instructions: e.target.value })}
+                    placeholder="Send screenshot/TID after transfer"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowForm.publishPublicly}
+                  onChange={(e) =>
+                    setAllowForm({ ...allowForm, publishPublicly: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                />
+                <span>Also add this wallet to public payment options for all organizations</span>
+              </label>
+
+              {walletActionErr && (
+                <p className="text-xs font-medium text-red-700">{walletActionErr}</p>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAllowModalReq(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={processingWalletId === allowModalReq._id}
+                  className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  {processingWalletId === allowModalReq._id
+                    ? 'Generating QR...'
+                    : 'Allow Wallet & Generate QR'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* DECLINE WALLET REQUEST MODAL */}
+      {declineModalReq && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <h3 className="text-base font-bold text-slate-950">
+                Decline {declineModalReq.requestedWalletName}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeclineModalReq(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleDeclineWalletSubmit} className="p-6 space-y-4">
+              <textarea
+                rows={3}
+                required
+                value={declineReason}
+                onChange={(e) => setDeclineReason(e.target.value)}
+                placeholder="Explain which supported wallets to use instead..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+              {walletActionErr && (
+                <p className="text-xs font-medium text-red-700">{walletActionErr}</p>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeclineModalReq(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={processingWalletId === declineModalReq._id}
+                  className="rounded-xl bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800"
+                >
+                  Decline Request
                 </button>
               </div>
             </form>

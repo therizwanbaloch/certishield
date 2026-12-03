@@ -17,7 +17,7 @@ export function TopNav({ activeTab, onNavigate, user, onSignOut }: TopNavProps) 
 
   const navItems: Array<{ id: ActiveTab; label: string }> = [
     { id: 'verify', label: 'Verify' },
-    { id: 'architecture', label: 'Architecture' },
+    { id: 'architecture', label: 'How It Works' },
     { id: 'packages', label: 'Packages' },
     { id: 'issuer', label: 'Issuer Portal' },
   ];
@@ -28,9 +28,9 @@ export function TopNav({ activeTab, onNavigate, user, onSignOut }: TopNavProps) 
   };
 
   return (
-    <header className="no-print sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
+    <header className="no-print sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6 lg:px-8">
-        {/* Zone 1: Brand Mark + Wordmark (swappable logo slot) */}
+        {/* Zone 1: Brand Mark + Wordmark */}
         <button
           type="button"
           onClick={() => handleNav('verify')}
@@ -39,8 +39,8 @@ export function TopNav({ activeTab, onNavigate, user, onSignOut }: TopNavProps) 
           <BrandLogo />
         </button>
 
-        {/* Zone 2: 4 Single-line Public Navigation Links (No Admin link exposed) */}
-        <nav className="hidden md:flex items-center gap-7" aria-label="Primary Navigation">
+        {/* Zone 2: 4 Single-line Public Navigation Links */}
+        <nav className="hidden md:flex items-center gap-8" aria-label="Primary Navigation">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -76,7 +76,7 @@ export function TopNav({ activeTab, onNavigate, user, onSignOut }: TopNavProps) 
               onClick={() => handleNav('auth')}
               className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
             >
-              Sign In
+              Issuer Sign In
             </button>
           )}
         </div>
@@ -126,7 +126,7 @@ export function TopNav({ activeTab, onNavigate, user, onSignOut }: TopNavProps) 
                   onClick={() => handleNav('auth')}
                   className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white"
                 >
-                  Sign In / Register
+                  Issuer Sign In / Register
                 </button>
               )}
             </div>

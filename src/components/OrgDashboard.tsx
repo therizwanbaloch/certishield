@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Ban,
   CheckCircle2,
+  CreditCard,
   Download,
   Edit3,
   FileSpreadsheet,
@@ -13,7 +14,6 @@ import {
   Search,
   Settings,
   ShieldAlert,
-  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -34,7 +34,11 @@ import type {
   Organization,
   PackageTier,
   PackageTierId,
+  PaymentOrder,
+  PublicPaymentMethodsResponse,
+  WalletRequest,
 } from '../types';
+import { buildAdminVerificationMailto, CheckoutModal } from './CheckoutModal';
 import { QrLabelModal } from './QrLabelModal';
 
 type OrgSection =
@@ -62,7 +66,16 @@ export function OrgDashboard({
   const [section, setSection] = useState<OrgSection>('overview');
   const [org, setOrg] = useState<Organization | null>(organization);
   const [tier, setTier] = useState<PackageTier | null>(null);
-  const [stats, setStats] = useState({
+  const [stats, setStats] = useState<{
+    totalCertificates: number;
+    validCount: number;
+    revokedCount: number;
+    expiredCount: number;
+    verificationCount: number;
+    openDisputes: number;
+    activeOperators: number;
+    remainingQuota: number | null;
+  }>({
     totalCertificates: 0,
     validCount: 0,
     revokedCount: 0,
@@ -154,6 +167,14 @@ export function OrgDashboard({
   const [profileErr, setProfileErr] = useState('');
   const [generatedApiKey, setGeneratedApiKey] = useState('');
 
+  // Billing & Credits state
+  const [allPackages, setAllPackages] = useState<PackageTier[]>([]);
+  const [paymentOrders, setPaymentOrders] = useState<PaymentOrder[]>([]);
+  const [walletRequests, setWalletRequests] = useState<WalletRequest[]>([]);
+  const [adminPaymentEmail, setAdminPaymentEmail] = useState('');
+  const [checkoutTier, setCheckoutTier] = useState<PackageTierId | null>(null);
+  const [billingMessage, setBillingMessage] = useState('');
+
   const isOrgAdmin = user.role === 'Organization Administrator';
 
   const loadOverview = useCallback(async () => {
@@ -192,13 +213,39 @@ export function OrgDashboard({
     }
   }, [certSearch, certStatusFilter, certTypeFilter]);
 
+  const loadBillingData = useCallback(async () => {
+    const [pkgRes, payRes, methodsRes, walletRes] = await Promise.all([
+      apiRequest<{ packages: PackageTier[] }>('/packages'),
+      isOrgAdmin
+        ? apiRequest<{ orders: PaymentOrder[] }>('/org/payments')
+        : Promise.resolve({ orders: [] }),
+      apiRequest<PublicPaymentMethodsResponse>('/payments/methods').catch(() => null),
+      isOrgAdmin
+        ? apiRequest<{ requests: WalletRequest[] }>('/org/wallet-requests').catch(() => ({
+            requests: [],
+          }))
+        : Promise.resolve({ requests: [] }),
+    ]);
+    setAllPackages(pkgRes.packages);
+    setPaymentOrders(payRes.orders);
+    setWalletRequests(walletRes.requests || []);
+    if (methodsRes?.adminContactEmail) {
+      setAdminPaymentEmail(methodsRes.adminContactEmail);
+    }
+  }, [isOrgAdmin]);
+
   useEffect(() => {
     void loadOverview();
+    apiRequest<{ packages: PackageTier[] }>('/packages')
+      .then((r) => setAllPackages(r.packages))
+      .catch(() => {});
   }, [loadOverview]);
 
   useEffect(() => {
     if (section === 'certificates') {
       void loadCertificates();
+    } else if (section === 'packages') {
+      void loadBillingData();
     } else if (section === 'team' && isOrgAdmin) {
       apiRequest<{ operators: OperatorAccount[] }>('/org/operators')
         .then((r) => setOperators(r.operators))
@@ -214,7 +261,7 @@ export function OrgDashboard({
         })
         .catch(() => {});
     }
-  }, [section, isOrgAdmin, loadCertificates]);
+  }, [section, isOrgAdmin, loadCertificates, loadBillingData]);
 
   const handleIssueCertificate = async (e: FormEvent) => {
     e.preventDefault();
@@ -453,12 +500,17 @@ export function OrgDashboard({
     }
   };
 
-  const handleSwitchTier = async (tierId: PackageTierId) => {
-    await apiRequest('/org/subscription', {
-      method: 'POST',
-      body: { packageTier: tierId },
-    });
-    await loadOverview();
+  const handleOpenCheckout = async (tierId: PackageTierId) => {
+    setBillingMessage('');
+    if (allPackages.length === 0) {
+      try {
+        const res = await apiRequest<{ packages: PackageTier[] }>('/packages');
+        setAllPackages(res.packages);
+      } catch {
+        // Proceed with fallback empty array handled by CheckoutModal
+      }
+    }
+    setCheckoutTier(tierId);
   };
 
   const handleResolveDispute = async (id: string, status: DisputeReport['status']) => {
@@ -475,15 +527,20 @@ export function OrgDashboard({
     { id: 'overview', label: 'Overview', icon: Layers },
     { id: 'certificates', label: 'Certificates', icon: QrCode },
     { id: 'batch', label: 'Batch CSV', icon: FileSpreadsheet },
-    { id: 'packages', label: 'Quota & Tier', icon: Upload },
+    { id: 'packages', label: 'Credits & Billing', icon: CreditCard },
     { id: 'team', label: 'Operators', icon: Users, adminOnly: true },
     { id: 'disputes', label: 'Disputes & Mail', icon: Mail },
     { id: 'settings', label: 'Settings & API', icon: Settings, adminOnly: true },
   ];
 
-  const quotaPercent = org
-    ? Math.min(100, Math.round((org.certificatesUsed / Math.max(1, org.certificateQuota)) * 100))
-    : 0;
+  const remainingCredits = org?.isUnlimited
+    ? null
+    : Math.max(0, (org?.certificateQuota || 0) - (org?.certificatesUsed || 0));
+  const quotaPercent = org?.isUnlimited
+    ? 100
+    : org
+      ? Math.min(100, Math.round((org.certificatesUsed / Math.max(1, org.certificateQuota)) * 100))
+      : 0;
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -542,6 +599,50 @@ export function OrgDashboard({
                 : org.rejectionReason || 'Contact the CertiShield System Administrator for review.'}
             </p>
           </div>
+        </div>
+      )}
+
+      {/* Pending Paid Package Checkout Banner */}
+      {org && org.pendingRequestedTier && isOrgAdmin && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-xs text-blue-950">
+          <div>
+            <p className="font-semibold">
+              Complete checkout to unlock your requested {org.pendingRequestedTier} package
+            </p>
+            <p className="mt-0.5 text-blue-900">
+              Your workspace is currently on Starter 50 free trial credits. Complete Razorpay or
+              local QR payment to activate {org.pendingRequestedTier}.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleOpenCheckout(org.pendingRequestedTier as PackageTierId)}
+            className="rounded-xl bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+          >
+            Pay for {org.pendingRequestedTier}
+          </button>
+        </div>
+      )}
+
+      {/* Exhausted Credits Renewal Alert */}
+      {org && !org.isUnlimited && remainingCredits !== null && remainingCredits === 0 && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-900">
+          <div>
+            <p className="font-semibold">Certificate credits exhausted (0 remaining)</p>
+            <p className="mt-0.5">
+              Renew a credit pack or upgrade to Enterprise Unlimited to continue issuing
+              certificates.
+            </p>
+          </div>
+          {isOrgAdmin && (
+            <button
+              type="button"
+              onClick={() => void handleOpenCheckout('Growth 100')}
+              className="rounded-xl bg-red-700 px-4 py-2 font-semibold text-white hover:bg-red-800 whitespace-nowrap"
+            >
+              Renew Credits Now
+            </button>
+          )}
         </div>
       )}
 
@@ -609,24 +710,34 @@ export function OrgDashboard({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-950">
-                      Package Capacity: {org?.packageTier}
+                      Credit Balance: {org?.packageTier}
+                      {org?.isUnlimited ? ' (Unlimited Active)' : ''}
                     </h2>
                     <p className="text-xs text-slate-600 tabular-nums">
-                      {org?.certificatesUsed} issued · {stats.remainingQuota} remaining of{' '}
-                      {org?.certificateQuota} certificates
+                      {org?.isUnlimited
+                        ? `${org.certificatesUsed.toLocaleString()} issued · Unlimited certificate credits active`
+                        : `${org?.certificatesUsed.toLocaleString()} issued · ${(
+                            remainingCredits ?? 0
+                          ).toLocaleString()} remaining of ${org?.certificateQuota.toLocaleString()} credits`}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setSection('packages')}
-                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
                   >
-                    Manage Tier
+                    {org?.isUnlimited ? 'Billing History' : 'Buy / Renew Credits'}
                   </button>
                 </div>
                 <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
-                    className="h-full bg-blue-700 transition-all"
+                    className={`h-full transition-all ${
+                      org?.isUnlimited
+                        ? 'bg-emerald-600'
+                        : remainingCredits === 0
+                          ? 'bg-red-600'
+                          : 'bg-blue-700'
+                    }`}
                     style={{ width: `${quotaPercent}%` }}
                   />
                 </div>
@@ -884,65 +995,272 @@ export function OrgDashboard({
           )}
 
           {section === 'packages' && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-bold text-slate-950">Quota Tier Management</h2>
-                  <p className="text-xs text-slate-600">
-                    Current tier: <strong>{org?.packageTier}</strong> ({org?.certificatesUsed}/
-                    {org?.certificateQuota} used)
-                  </p>
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-950">
+                      Certificate Credits & Package Renewal
+                    </h2>
+                    <p className="text-xs text-slate-600 tabular-nums">
+                      Active tier: <strong>{org?.packageTier}</strong> ·{' '}
+                      {org?.isUnlimited
+                        ? `${org.certificatesUsed.toLocaleString()} issued · Unlimited remaining`
+                        : `${org?.certificatesUsed.toLocaleString()} used · ${(
+                            remainingCredits ?? 0
+                          ).toLocaleString()} credits remaining`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenPackagesPage}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    Full Comparison Matrix
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={onOpenPackagesPage}
-                  className="text-xs font-semibold text-blue-700 hover:underline"
-                >
-                  Full Comparison Matrix
-                </button>
-              </div>
-              {isOrgAdmin ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {(
-                    [
-                      ['Starter 50', '50 certificates · Free'],
-                      ['Growth 100', '100 certificates · $49/mo'],
-                      ['Scale 500', '500 certificates · $149/mo'],
-                      ['Enterprise 1000+', '5,000 certificates · $399/mo'],
-                    ] as Array<[PackageTierId, string]>
-                  ).map(([id, desc]) => {
-                    const active = org?.packageTier === id;
-                    return (
-                      <div
-                        key={id}
-                        className={`rounded-xl border p-4 flex items-center justify-between gap-3 ${
-                          active ? 'border-blue-700 bg-blue-50/40' : 'border-slate-200'
-                        }`}
-                      >
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">{id}</p>
-                          <p className="text-xs text-slate-600">{desc}</p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={active}
-                          onClick={() => void handleSwitchTier(id)}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                            active
-                              ? 'bg-slate-200 text-slate-600'
-                              : 'bg-blue-700 text-white hover:bg-blue-800'
+
+                {billingMessage && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+                    {billingMessage}
+                  </div>
+                )}
+
+                {isOrgAdmin ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {allPackages.map((pkg) => {
+                      const active =
+                        org?.packageTier === pkg.id ||
+                        (pkg.isUnlimited && Boolean(org?.isUnlimited));
+                      const isFree = pkg.priceMonthly <= 0;
+                      return (
+                        <div
+                          key={pkg.id}
+                          className={`rounded-xl border p-4 flex items-center justify-between gap-3 ${
+                            active ? 'border-blue-700 bg-blue-50/40' : 'border-slate-200'
                           }`}
                         >
-                          {active ? 'Active' : 'Select'}
-                        </button>
-                      </div>
-                    );
-                  })}
+                          <div>
+                            <p className="text-sm font-bold text-slate-900">{pkg.name}</p>
+                            <p className="text-xs text-slate-600 tabular-nums">
+                              {pkg.isUnlimited
+                                ? `Unlimited credits · $${pkg.priceMonthly} / PKR ${pkg.pricePkr.toLocaleString()}`
+                                : pkg.priceMonthly > 0
+                                  ? `+${pkg.quota.toLocaleString()} credits · $${pkg.priceMonthly} / PKR ${pkg.pricePkr.toLocaleString()}`
+                                  : `${pkg.quota} credits · Free Trial`}
+                            </p>
+                          </div>
+                          {isFree ? (
+                            <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-500 whitespace-nowrap">
+                              {active ? 'Active Trial' : 'Included'}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenCheckout(pkg.id)}
+                              className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                            >
+                              {active ? 'Renew Credits' : 'Buy / Activate'}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-600">
+                    Only Organization Administrators may purchase or renew certificate credit packs.
+                  </p>
+                )}
+              </div>
+
+              {isOrgAdmin && (
+                <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                  <div className="border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-base font-bold text-slate-950">
+                      Payment & Credit Verification History
+                    </h3>
+                    {adminPaymentEmail && (
+                      <span className="text-xs text-slate-500">
+                        Admin Verification Email:{' '}
+                        <strong className="text-slate-800">{adminPaymentEmail}</strong>
+                      </span>
+                    )}
+                  </div>
+                  {paymentOrders.length === 0 ? (
+                    <p className="p-6 text-xs text-slate-500">
+                      No payment orders submitted yet. Paid credit packs unlock Batch CSV, Partner
+                      API, or Unlimited issuance.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                          <tr>
+                            <th className="px-5 py-3">Order Ref</th>
+                            <th className="px-5 py-3">Package</th>
+                            <th className="px-5 py-3">Method & Ref</th>
+                            <th className="px-5 py-3">Amount</th>
+                            <th className="px-5 py-3">Status</th>
+                            <th className="px-5 py-3 text-right">Follow-Up</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {paymentOrders.map((o) => (
+                            <tr key={o._id}>
+                              <td className="px-5 py-3 font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                                {o.orderRef}
+                              </td>
+                              <td className="px-5 py-3">
+                                <p className="font-semibold text-slate-900">{o.packageTier}</p>
+                                <p className="text-slate-500 tabular-nums">
+                                  {o.grantsUnlimited
+                                    ? 'Unlimited credits'
+                                    : `+${o.creditsToGrant.toLocaleString()} credits`}
+                                </p>
+                              </td>
+                              <td className="px-5 py-3">
+                                <p className="font-medium text-slate-900">
+                                  {o.gateway === 'paddle'
+                                    ? 'Paddle International'
+                                    : o.gateway === 'razorpay'
+                                      ? 'Razorpay India'
+                                      : o.localProvider}
+                                </p>
+                                <p className="font-mono text-slate-500">
+                                  {o.transactionId ||
+                                    o.paddleTransactionId ||
+                                    o.razorpayPaymentId ||
+                                    o.razorpayOrderId ||
+                                    '—'}
+                                </p>
+                              </td>
+                              <td className="px-5 py-3 tabular-nums whitespace-nowrap">
+                                <p className="font-semibold text-slate-900">${o.amountUsd}</p>
+                                <p className="text-slate-500">
+                                  PKR {o.amountPkr.toLocaleString()}
+                                </p>
+                              </td>
+                              <td className="px-5 py-3 whitespace-nowrap">
+                                <span
+                                  className={`font-semibold ${
+                                    o.status === 'Verified'
+                                      ? 'text-emerald-700'
+                                      : o.status === 'Pending Verification'
+                                        ? 'text-amber-700'
+                                        : o.status === 'Rejected'
+                                          ? 'text-red-700'
+                                          : 'text-slate-600'
+                                  }`}
+                                >
+                                  {o.status}
+                                </span>
+                                {o.adminNote && (
+                                  <p className="text-[11px] text-slate-500 max-w-[200px] truncate">
+                                    {o.adminNote}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-5 py-3 text-right whitespace-nowrap">
+                                {o.status === 'Pending Verification' && adminPaymentEmail ? (
+                                  <a
+                                    href={buildAdminVerificationMailto({
+                                      adminEmail: adminPaymentEmail,
+                                      organizationName: o.organizationName,
+                                      orderRef: o.orderRef,
+                                      packageTier: o.packageTier,
+                                      amountPkr: o.amountPkr,
+                                      amountUsd: o.amountUsd,
+                                      provider: o.localProvider,
+                                      transactionId: o.transactionId,
+                                      senderName: o.senderName,
+                                      senderAccount: o.senderAccount,
+                                    })}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 font-semibold text-blue-800 hover:bg-blue-100"
+                                  >
+                                    <Mail className="h-3 w-3" />
+                                    <span>Email Admin</span>
+                                  </a>
+                                ) : (
+                                  <span className="font-mono text-slate-400 tabular-nums">
+                                    {formatDateShort(o.createdAt)}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <p className="text-xs text-slate-600">
-                  Only Organization Administrators may upgrade subscription tiers.
-                </p>
+              )}
+
+              {isOrgAdmin && walletRequests.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                  <div className="border-b border-slate-200 px-6 py-4">
+                    <h3 className="text-base font-bold text-slate-950">
+                      Custom Wallet Permission Requests
+                    </h3>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {walletRequests.map((wr) => (
+                      <div
+                        key={wr._id}
+                        className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-950">
+                              {wr.requestedWalletName}
+                            </span>
+                            <span
+                              className={`font-semibold ${
+                                wr.status === 'Allowed'
+                                  ? 'text-emerald-700'
+                                  : wr.status === 'Pending'
+                                    ? 'text-amber-700'
+                                    : 'text-red-700'
+                              }`}
+                            >
+                              {wr.status}
+                            </span>
+                          </div>
+                          {wr.userMessage && <p className="text-slate-600">{wr.userMessage}</p>}
+                          {wr.status === 'Allowed' && (
+                            <p className="font-mono text-slate-800">
+                              {wr.adminAccountTitle} · {wr.adminAccountNumber}
+                              {wr.adminBankName ? ` (${wr.adminBankName})` : ''}
+                            </p>
+                          )}
+                          {wr.adminNote && (
+                            <p className="text-slate-500">Admin Note: {wr.adminNote}</p>
+                          )}
+                        </div>
+                        {wr.status === 'Allowed' && wr.qrDataUrl && (
+                          <div className="flex items-center gap-3 shrink-0">
+                            <img
+                              src={wr.qrDataUrl}
+                              alt={`${wr.requestedWalletName} QR`}
+                              className="h-16 w-16 rounded-lg border border-slate-200 p-1 object-contain bg-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleOpenCheckout(
+                                  (wr.packageTier as PackageTierId) || 'Growth 100'
+                                )
+                              }
+                              className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                            >
+                              Pay with QR
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -1177,7 +1495,7 @@ export function OrgDashboard({
                   <h3 className="text-sm font-bold text-slate-950">Partner LMS / REST API Key</h3>
                 </div>
                 <p className="text-xs text-slate-600">
-                  Available on Scale 500 and Enterprise 1000+ tiers. Current prefix:{' '}
+                  Available on Scale 500 and Enterprise Unlimited tiers. Current prefix:{' '}
                   <span className="font-mono">{org?.partnerApiKeyPrefix || 'Not generated'}</span>
                 </p>
                 {generatedApiKey && (
@@ -1505,6 +1823,36 @@ export function OrgDashboard({
       )}
 
       {qrCert && <QrLabelModal certificate={qrCert} onClose={() => setQrCert(null)} />}
+      {checkoutTier && org && (
+        <CheckoutModal
+          initialTierId={checkoutTier}
+          packages={allPackages}
+          organization={org}
+          onClose={() => setCheckoutTier(null)}
+          onOrganizationUpdated={(updated) => {
+            setOrg(updated);
+            onOrganizationUpdated(updated);
+            setBillingMessage(
+              updated.isUnlimited
+                ? 'Enterprise Unlimited issuance is now active.'
+                : `Credits updated (${Math.max(
+                    0,
+                    updated.certificateQuota - updated.certificatesUsed
+                  ).toLocaleString()} remaining).`
+            );
+            void loadOverview();
+            void loadBillingData();
+          }}
+          onOrderSubmitted={(order) => {
+            if (order.status === 'Pending Verification') {
+              setBillingMessage(
+                `Payment ${order.orderRef} submitted for admin verification. Credits will unlock once verified.`
+              );
+            }
+            void loadBillingData();
+          }}
+        />
+      )}
     </div>
   );
 }

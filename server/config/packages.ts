@@ -1,9 +1,17 @@
+export type PackageTierId =
+  | 'Starter 50'
+  | 'Growth 100'
+  | 'Scale 500'
+  | 'Enterprise Unlimited';
+
 export interface PackageTier {
-  id: 'Starter 50' | 'Growth 100' | 'Scale 500' | 'Enterprise 1000+';
+  id: PackageTierId;
   name: string;
   targetAudience: string;
   quota: number;
+  isUnlimited: boolean;
   priceMonthly: number;
+  pricePkr: number;
   priceLabel: string;
   maxOperators: number | null;
   batchCsv: boolean;
@@ -17,9 +25,11 @@ export const PACKAGE_TIERS: PackageTier[] = [
   {
     id: 'Starter 50',
     name: 'Starter 50',
-    targetAudience: 'For early-stage academies and pilot programs',
+    targetAudience: 'One-time free trial for academies and pilot programs',
     quota: 50,
+    isUnlimited: false,
     priceMonthly: 0,
+    pricePkr: 0,
     priceLabel: 'Free Trial',
     maxOperators: 2,
     batchCsv: false,
@@ -27,7 +37,7 @@ export const PACKAGE_TIERS: PackageTier[] = [
     customBranding: false,
     supportLevel: 'Standard email support',
     highlights: [
-      'Up to 50 issued certificates',
+      '50 starter certificate credits',
       '2 Certificate Operator seats',
       'QR verification & printable labels',
       'Append-only audit trail',
@@ -36,17 +46,19 @@ export const PACKAGE_TIERS: PackageTier[] = [
   {
     id: 'Growth 100',
     name: 'Growth 100',
-    targetAudience: 'For growing training institutes and bootcamps',
+    targetAudience: 'Renewable 100-credit pack for growing institutes',
     quota: 100,
+    isUnlimited: false,
     priceMonthly: 49,
-    priceLabel: '$49 / mo',
+    pricePkr: 13500,
+    priceLabel: '$49 · 100 Credits',
     maxOperators: 5,
     batchCsv: true,
     partnerApi: false,
     customBranding: false,
     supportLevel: 'Priority business support',
     highlights: [
-      'Up to 100 issued certificates',
+      '+100 renewable certificate credits',
       '5 Certificate Operator seats',
       'Batch CSV issuance with duplicate checks',
       'Dispute triage & email notifications',
@@ -55,44 +67,51 @@ export const PACKAGE_TIERS: PackageTier[] = [
   {
     id: 'Scale 500',
     name: 'Scale 500',
-    targetAudience: 'For regional universities and certifying bodies',
+    targetAudience: 'Renewable 500-credit pack for universities & boards',
     quota: 500,
+    isUnlimited: false,
     priceMonthly: 149,
-    priceLabel: '$149 / mo',
+    pricePkr: 41500,
+    priceLabel: '$149 · 500 Credits',
     maxOperators: 20,
     batchCsv: true,
     partnerApi: true,
     customBranding: false,
     supportLevel: 'Dedicated onboarding',
     highlights: [
-      'Up to 500 issued certificates',
+      '+500 renewable certificate credits',
       '20 Certificate Operator seats',
       'Batch CSV + Partner REST API key',
       'Full verification analytics exports',
     ],
   },
   {
-    id: 'Enterprise 1000+',
-    name: 'Enterprise 1000+',
-    targetAudience: 'For national registries and enterprise networks',
-    quota: 5000,
+    id: 'Enterprise Unlimited',
+    name: 'Enterprise Unlimited',
+    targetAudience: 'Unlimited issuance for national registries & networks',
+    quota: 0,
+    isUnlimited: true,
     priceMonthly: 399,
-    priceLabel: '$399 / mo',
+    pricePkr: 110000,
+    priceLabel: '$399 · Unlimited',
     maxOperators: null,
     batchCsv: true,
     partnerApi: true,
     customBranding: true,
     supportLevel: '24/7 SLA & audit compliance',
     highlights: [
-      '1,000+ (up to 5,000) certificates',
+      'Unlimited certificate issuance credits',
       'Unlimited Certificate Operators',
-      'Partner API + custom verification domain',
+      'Batch CSV + Partner API access',
       'Dedicated compliance & SLA guarantee',
     ],
   },
 ];
 
 export function getPackageTier(id: string): PackageTier {
+  if (id === 'Enterprise 1000+') {
+    return PACKAGE_TIERS[3];
+  }
   return PACKAGE_TIERS.find((p) => p.id === id) || PACKAGE_TIERS[0];
 }
 

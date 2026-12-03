@@ -269,6 +269,9 @@ export async function completeRegister(req: Request, res: Response): Promise<voi
 
   await OtpVerification.deleteMany({ email: emailCheck.normalized, purpose: 'register' });
 
+  const starterTier = getPackageTier('Starter 50');
+  const requestedPaidTier = tier.id !== 'Starter 50' ? tier.id : '';
+
   const org = await Organization.create({
     name: organizationName,
     slug,
@@ -279,9 +282,11 @@ export async function completeRegister(req: Request, res: Response): Promise<voi
     registrationNumber,
     description,
     status: 'Pending',
-    packageTier: tier.id,
-    certificateQuota: tier.quota,
+    packageTier: starterTier.id,
+    certificateQuota: starterTier.quota,
     certificatesUsed: 0,
+    isUnlimited: false,
+    pendingRequestedTier: requestedPaidTier,
   });
 
   const passwordHash = await bcrypt.hash(password, 10);
@@ -305,7 +310,7 @@ export async function completeRegister(req: Request, res: Response): Promise<voi
     action: 'ORG_REGISTERED',
     targetType: 'Organization',
     targetId: String(org._id),
-    summary: `Registered ${org.name} (${tier.id}) after email verification. Status: Pending.`,
+    summary: `Registered ${org.name} (${starterTier.id} trial${requestedPaidTier ? `, requested ${requestedPaidTier}` : ''}) after email verification. Status: Pending.`,
   });
 
   await dispatchTransactionalEmail({
@@ -313,8 +318,8 @@ export async function completeRegister(req: Request, res: Response): Promise<voi
     organizationId: org._id,
     template: 'ORG_REGISTERED',
     subject: `Welcome to CertiShield — ${org.name} Pending Verification`,
-    textBody: `Your organization ${org.name} has been registered on the ${tier.id} tier and is awaiting System Administrator approval.`,
-    bodySummary: `Registration confirmation sent for ${org.name} (${tier.id}).`,
+    textBody: `Your organization ${org.name} has been registered on the Starter 50 trial (50 certificate credits) and is awaiting System Administrator approval.${requestedPaidTier ? ` You can activate ${requestedPaidTier} from the Quota & Billing tab once signed in.` : ''}`,
+    bodySummary: `Registration confirmation sent for ${org.name}.`,
   });
 
   const token = signAuthToken({

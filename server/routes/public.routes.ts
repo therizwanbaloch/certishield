@@ -1,4 +1,5 @@
 import express from 'express';
+import { getPublicPaymentMethods } from '../controllers/payment.controller.ts';
 import {
   getCertificateQr,
   getPackagesCatalog,
@@ -11,6 +12,7 @@ export function createPublicRoutes() {
   const router = express.Router();
 
   router.get('/packages', getPackagesCatalog);
+  router.get('/payments/methods', safeHandler(getPublicPaymentMethods));
   router.get('/verify', verifyRateLimiter, safeHandler(verifyCertificate));
   router.get('/certificates/:certificateId/qr', safeHandler(getCertificateQr));
   router.post('/disputes', verifyRateLimiter, safeHandler(submitDisputeReport));
