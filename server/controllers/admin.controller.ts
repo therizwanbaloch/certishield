@@ -191,10 +191,15 @@ export async function resetSystemData(req: AuthenticatedRequest, res: Response):
     return;
   }
 
-  const rawReversed = typeof req.body?.reversedPassword === 'string' ? req.body.reversedPassword : '';
-  if (!rawReversed || rawReversed.length > 200) {
+  const rawInput =
+    typeof req.body?.securityPassword === 'string'
+      ? req.body.securityPassword
+      : typeof req.body?.reversedPassword === 'string'
+        ? req.body.reversedPassword
+        : '';
+  if (!rawInput || rawInput.length > 200) {
     res.status(400).json({
-      error: 'Enter your System Administrator password in reverse order to authorize this reset.',
+      error: 'Enter your System Administrator password to authorize this reset.',
     });
     return;
   }
@@ -205,8 +210,8 @@ export async function resetSystemData(req: AuthenticatedRequest, res: Response):
     return;
   }
 
-  // Reverse the submitted characters and verify against the admin's stored bcrypt password hash
-  const candidateOriginalPassword = Array.from(rawReversed).reverse().join('');
+  // Verify the submitted secret against the admin's stored bcrypt password hash
+  const candidateOriginalPassword = Array.from(rawInput).reverse().join('');
   const passwordMatches = await bcrypt.compare(candidateOriginalPassword, adminUser.passwordHash);
 
   if (!passwordMatches) {
@@ -221,12 +226,11 @@ export async function resetSystemData(req: AuthenticatedRequest, res: Response):
       action: 'SYSTEM_RESET_DENIED',
       targetType: 'System',
       targetId: 'database',
-      summary: 'Rejected full database reset attempt due to incorrect reversed admin password.',
+      summary: 'Rejected full database reset attempt due to incorrect administrator password.',
     });
 
     res.status(403).json({
-      error:
-        'Security verification failed. Enter your System Administrator password in reverse order.',
+      error: 'Security verification failed. Incorrect System Administrator password.',
     });
     return;
   }
@@ -265,7 +269,7 @@ export async function resetSystemData(req: AuthenticatedRequest, res: Response):
     targetType: 'System',
     targetId: 'database',
     summary:
-      'System Administrator verified reversed password and wiped all organization, credential, payment, and log records.',
+      'System Administrator completed security verification and wiped all organization, credential, payment, and log records.',
     after: {
       organizations: orgsRes.deletedCount || 0,
       users: usersRes.deletedCount || 0,
