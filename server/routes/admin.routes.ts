@@ -5,6 +5,7 @@ import {
   listAdminNotifications,
   listAdminOrganizations,
   listAuditLogs,
+  resetSystemData,
   updateAdminDispute,
   updateOrganizationStatus,
 } from '../controllers/admin.controller.ts';
@@ -16,7 +17,7 @@ import {
   saveAdminPaymentSettings,
   verifyOrRejectLocalPayment,
 } from '../controllers/payment.controller.ts';
-import { requireAuth, requireRole, safeHandler } from '../middlewares/index.ts';
+import { authRateLimiter, requireAuth, requireRole, safeHandler } from '../middlewares/index.ts';
 
 export function createAdminRoutes() {
   const router = express.Router();
@@ -36,6 +37,7 @@ export function createAdminRoutes() {
   router.patch('/payments/:id/verify', safeHandler(verifyOrRejectLocalPayment));
   router.get('/wallet-requests', safeHandler(listAdminWalletRequests));
   router.patch('/wallet-requests/:id/respond', safeHandler(respondToWalletRequest));
+  router.post('/system-reset', authRateLimiter, safeHandler(resetSystemData));
 
   return router;
 }

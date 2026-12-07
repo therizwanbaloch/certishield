@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import type { Request, Response } from 'express';
 import { escapeRegex, sanitizePlainString } from '../config/packages.ts';
 import type { AuthenticatedRequest } from '../middlewares/index.ts';
@@ -7,9 +8,15 @@ import {
   DisputeReport,
   NotificationLog,
   Organization,
+  OtpVerification,
+  PaymentOrder,
+  User,
   VerificationEvent,
+  WalletRequest,
 } from '../models/index.ts';
 import { dispatchTransactionalEmail } from '../services/email.service.ts';
+
+const resetFailures = new Map<string, { count: number; lockedUntil: number }>();
 
 export async function getAdminOverview(_req: Request, res: Response): Promise<void> {
   const [orgs, totalCerts, revokedCerts, verifications, openDisputes] = await Promise.all([
@@ -166,4 +173,127 @@ export async function updateAdminDispute(
 export async function listAdminNotifications(_req: Request, res: Response): Promise<void> {
   const notifications = await NotificationLog.find().sort({ createdAt: -1 }).limit(80).lean();
   res.json({ notifications });
+}
+
+export async function resetSystemData(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const adminId = req.authUser?.userId;
+  if (!adminId || req.authUser?.role !== 'System Administrator') {
+    res.status(403).json({ error: 'Only the top-level System Administrator can reset system data.' });
+    return;
+  }
+
+  const failureEntry = resetFailures.get(adminId);
+  if (failureEntry && failureEntry.lockedUntil > Date.now()) {
+    const minutesLeft = Math.ceil((failureEntry.lockedUntil - Date.now()) / 60000);
+    res.status(429).json({
+      error: `Too many invalid verification attempts. Try again in ${minutesLeft} minute(s).`,
+    });
+    return;
+  }
+
+  const rawReversed = typeof req.body?.reversedPassword === 'string' ? req.body.reversedPassword : '';
+  if (!rawReversed || rawReversed.length > 200) {
+    res.status(400).json({
+      error: 'Enter your System Administrator password in reverse order to authorize this reset.',
+    });
+    return;
+  }
+
+  const adminUser = await User.findById(adminId).select('+passwordHash');
+  if (!adminUser || !adminUser.isActive || adminUser.role !== 'System Administrator') {
+    res.status(403).json({ error: 'Active System Administrator account is required.' });
+    return;
+  }
+
+  // Reverse the submitted characters and verify against the admin's stored bcrypt password hash
+  const candidateOriginalPassword = Array.from(rawReversed).reverse().join('');
+  const passwordMatches = await bcrypt.compare(candidateOriginalPassword, adminUser.passwordHash);
+
+  if (!passwordMatches) {
+    const currentCount = (failureEntry?.count || 0) + 1;
+    const lockedUntil = currentCount >= 5 ? Date.now() + 10 * 60 * 1000 : 0;
+    resetFailures.set(adminId, { count: currentCount, lockedUntil });
+
+    await AuditLog.create({
+      actorUserId: adminUser._id,
+      actorEmail: adminUser.email,
+      actorRole: adminUser.role,
+      action: 'SYSTEM_RESET_DENIED',
+      targetType: 'System',
+      targetId: 'database',
+      summary: 'Rejected full database reset attempt due to incorrect reversed admin password.',
+    });
+
+    res.status(403).json({
+      error:
+        'Security verification failed. Enter your System Administrator password in reverse order.',
+    });
+    return;
+  }
+
+  resetFailures.delete(adminId);
+
+  const [
+    certsRes,
+    verificationsRes,
+    disputesRes,
+    paymentsRes,
+    walletReqRes,
+    notificationsRes,
+    otpsRes,
+    auditRes,
+    usersRes,
+    orgsRes,
+  ] = await Promise.all([
+    Certificate.deleteMany({}),
+    VerificationEvent.deleteMany({}),
+    DisputeReport.deleteMany({}),
+    PaymentOrder.deleteMany({}),
+    WalletRequest.deleteMany({}),
+    NotificationLog.deleteMany({}),
+    OtpVerification.deleteMany({}),
+    AuditLog.deleteMany({}),
+    User.deleteMany({ role: { $ne: 'System Administrator' } }),
+    Organization.deleteMany({}),
+  ]);
+
+  await AuditLog.create({
+    actorUserId: adminUser._id,
+    actorEmail: adminUser.email,
+    actorRole: adminUser.role,
+    action: 'SYSTEM_DATABASE_RESET',
+    targetType: 'System',
+    targetId: 'database',
+    summary:
+      'System Administrator verified reversed password and wiped all organization, credential, payment, and log records.',
+    after: {
+      organizations: orgsRes.deletedCount || 0,
+      users: usersRes.deletedCount || 0,
+      certificates: certsRes.deletedCount || 0,
+      verifications: verificationsRes.deletedCount || 0,
+      disputes: disputesRes.deletedCount || 0,
+      paymentOrders: paymentsRes.deletedCount || 0,
+      walletRequests: walletReqRes.deletedCount || 0,
+      notifications: notificationsRes.deletedCount || 0,
+      otps: otpsRes.deletedCount || 0,
+      auditLogs: auditRes.deletedCount || 0,
+    },
+  });
+
+  res.json({
+    message:
+      'All organizations, accounts, certificates, payments, and operational logs have been permanently deleted.',
+    deletedCounts: {
+      organizations: orgsRes.deletedCount || 0,
+      users: usersRes.deletedCount || 0,
+      certificates: certsRes.deletedCount || 0,
+      verifications: verificationsRes.deletedCount || 0,
+      disputes: disputesRes.deletedCount || 0,
+      paymentOrders: paymentsRes.deletedCount || 0,
+      walletRequests: walletReqRes.deletedCount || 0,
+      notifications: notificationsRes.deletedCount || 0,
+      otps: otpsRes.deletedCount || 0,
+      auditLogs: auditRes.deletedCount || 0,
+    },
+  });
 }
