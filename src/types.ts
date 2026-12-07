@@ -6,6 +6,7 @@ export type UserRole =
 export type OrgStatus = 'Pending' | 'Approved' | 'Rejected' | 'Suspended';
 
 export type PackageTierId =
+  | 'Starter 20'
   | 'Starter 50'
   | 'Growth 100'
   | 'Scale 500'
@@ -70,6 +71,7 @@ export interface LocalPaymentMethod {
   instructions: string;
   isActive: boolean;
   qrPayload: string;
+  customQrDataUrl?: string;
   qrDataUrl: string;
 }
 
@@ -87,6 +89,7 @@ export interface WalletRequest {
   adminBankName: string;
   adminInstructions: string;
   qrPayload: string;
+  customQrDataUrl?: string;
   qrDataUrl: string;
   publishedPublicly: boolean;
   adminNote: string;

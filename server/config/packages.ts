@@ -1,4 +1,5 @@
 export type PackageTierId =
+  | 'Starter 20'
   | 'Starter 50'
   | 'Growth 100'
   | 'Scale 500'
@@ -23,10 +24,10 @@ export interface PackageTier {
 
 export const PACKAGE_TIERS: PackageTier[] = [
   {
-    id: 'Starter 50',
-    name: 'Starter 50',
+    id: 'Starter 20',
+    name: 'Starter 20',
     targetAudience: 'One-time free trial for academies and pilot programs',
-    quota: 50,
+    quota: 20,
     isUnlimited: false,
     priceMonthly: 0,
     pricePkr: 0,
@@ -37,7 +38,7 @@ export const PACKAGE_TIERS: PackageTier[] = [
     customBranding: false,
     supportLevel: 'Standard email support',
     highlights: [
-      '50 starter certificate credits',
+      '20 free starter certificate credits',
       '2 Certificate Operator seats',
       'QR verification & printable labels',
       'Append-only audit trail',

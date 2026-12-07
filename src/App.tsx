@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ShieldAlert } from 'lucide-react';
+import { RefreshCw, ShieldAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { AdminAccessPortal } from './components/AdminAccessPortal';
 import { AuthPortal } from './components/AuthPortal';
@@ -16,31 +16,89 @@ import { apiRequest, setAuthToken } from './lib/api';
 import type { AuthUser, Organization, PackageTierId } from './types';
 
 const ADMIN_PATH = '/admin-portal';
+const ISSUER_PATH = '/issuer-portal';
+const PACKAGES_PATH = '/packages';
+const AUTH_PATH = '/auth';
+
+function normalizePathname(): string {
+  if (typeof window === 'undefined') return '/';
+  const cleaned = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  return cleaned || '/';
+}
 
 function isOnAdminRoute(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.location.pathname.replace(/\/+$/, '').toLowerCase() === ADMIN_PATH;
+  return normalizePathname() === ADMIN_PATH;
+}
+
+function getInitialPublicTab(): ActiveTab {
+  const path = normalizePathname();
+  if (path === ISSUER_PATH) return 'issuer';
+  if (path === PACKAGES_PATH) return 'packages';
+  if (path === AUTH_PATH || path === '/login' || path === '/register') return 'auth';
+  return 'verify';
+}
+
+function pathForTab(tab: ActiveTab): string {
+  switch (tab) {
+    case 'issuer':
+      return ISSUER_PATH;
+    case 'packages':
+      return PACKAGES_PATH;
+    case 'auth':
+      return AUTH_PATH;
+    default:
+      return '/';
+  }
 }
 
 export default function App() {
   const [adminRoute, setAdminRoute] = useState<boolean>(isOnAdminRoute);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('verify');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(getInitialPublicTab);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
-  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
+  const [hydratingSession, setHydratingSession] = useState(true);
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>(() =>
+    typeof window !== 'undefined' && normalizePathname() === '/register' ? 'register' : 'login'
+  );
   const [preselectedTier, setPreselectedTier] = useState<PackageTierId>('Growth 100');
 
   useEffect(() => {
     const onPopState = () => {
-      setAdminRoute(isOnAdminRoute());
+      const nextIsAdmin = isOnAdminRoute();
+      setAdminRoute(nextIsAdmin);
+      if (!nextIsAdmin) {
+        setActiveTab(getInitialPublicTab());
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Rehydrate HttpOnly cookie session across page refreshes
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ user: AuthUser; organization: Organization | null }>('/auth/me')
+      .then((res) => {
+        if (!active) return;
+        setUser(res.user);
+        setOrganization(res.organization);
+      })
+      .catch(() => {
+        // No active session cookie or expired token
+      })
+      .finally(() => {
+        if (active) setHydratingSession(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const navigateToPublic = (tab: ActiveTab, sectionId?: string) => {
-    if (adminRoute) {
-      window.history.pushState({}, '', '/');
+    const targetPath = pathForTab(tab);
+    const currentPath = normalizePathname();
+    if (adminRoute || currentPath !== targetPath) {
+      window.history.pushState({}, '', targetPath);
       setAdminRoute(false);
     }
     setActiveTab(tab);
@@ -67,10 +125,8 @@ export default function App() {
         setAdminRoute(true);
       }
     } else {
-      if (isOnAdminRoute()) {
-        window.history.pushState({}, '', '/');
-        setAdminRoute(false);
-      }
+      window.history.pushState({}, '', ISSUER_PATH);
+      setAdminRoute(false);
       setActiveTab('issuer');
     }
   };
@@ -79,15 +135,13 @@ export default function App() {
     try {
       await apiRequest('/auth/logout', { method: 'POST' });
     } catch {
-      // Clear in-memory token regardless of network outcome
+      // Clear state regardless of network outcome
     }
     setAuthToken(null);
     setUser(null);
     setOrganization(null);
-    if (adminRoute) {
-      window.history.pushState({}, '', '/');
-      setAdminRoute(false);
-    }
+    window.history.pushState({}, '', '/');
+    setAdminRoute(false);
     setActiveTab('verify');
   };
 
@@ -99,6 +153,14 @@ export default function App() {
 
   // Dedicated unlisted Admin Portal route (/admin-portal)
   if (adminRoute) {
+    if (hydratingSession) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 text-slate-600 gap-3">
+          <RefreshCw className="h-6 w-6 animate-spin text-blue-700" />
+          <p className="text-xs font-medium">Restoring administrator session...</p>
+        </div>
+      );
+    }
     return (
       <AdminAccessPortal
         user={user}
@@ -168,6 +230,14 @@ export default function App() {
     }
 
     if (activeTab === 'issuer') {
+      if (hydratingSession) {
+        return (
+          <div className="mx-auto max-w-2xl px-4 py-20 flex flex-col items-center justify-center gap-3 text-slate-600">
+            <RefreshCw className="h-6 w-6 animate-spin text-blue-700" />
+            <p className="text-xs font-medium">Restoring organization session...</p>
+          </div>
+        );
+      }
       if (!user) {
         return (
           <AuthPortal

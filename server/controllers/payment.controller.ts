@@ -19,6 +19,7 @@ import { dispatchTransactionalEmail } from '../services/email.service.ts';
 import {
   buildLocalPaymentQrPayload,
   renderPaymentQrDataUrl,
+  sanitizeRasterQrDataUrl,
 } from '../services/payment-qr.service.ts';
 
 function getPaddleCredentials(): {
@@ -92,6 +93,7 @@ async function serializeMethodsWithQr(
     bankName?: string;
     instructions?: string;
     qrPayload?: string;
+    customQrDataUrl?: string;
     isActive?: boolean;
   }>,
   onlyActive: boolean
@@ -107,7 +109,8 @@ async function serializeMethodsWithQr(
           accountNumber: m.accountNumber,
           bankName: m.bankName,
         });
-      const qrDataUrl = await renderPaymentQrDataUrl(payload);
+      const safeCustomImage = sanitizeRasterQrDataUrl(m.customQrDataUrl);
+      const qrDataUrl = safeCustomImage || (await renderPaymentQrDataUrl(payload));
       return {
         methodId: m.methodId,
         provider: m.provider,
@@ -117,6 +120,7 @@ async function serializeMethodsWithQr(
         instructions: m.instructions || '',
         isActive: m.isActive !== false,
         qrPayload: payload,
+        customQrDataUrl: safeCustomImage,
         qrDataUrl,
       };
     })
@@ -137,15 +141,19 @@ async function serializeWalletRequest(doc: {
   adminBankName?: string;
   adminInstructions?: string;
   qrPayload?: string;
+  customQrDataUrl?: string;
   publishedPublicly?: boolean;
   adminNote?: string;
   respondedByEmail?: string;
   respondedAt?: Date | null;
   createdAt?: Date;
 }) {
+  const safeCustomImage = sanitizeRasterQrDataUrl(doc.customQrDataUrl);
   let qrDataUrl = '';
-  if (doc.status === 'Allowed' && doc.qrPayload) {
-    qrDataUrl = await renderPaymentQrDataUrl(doc.qrPayload);
+  if (doc.status === 'Allowed') {
+    qrDataUrl =
+      safeCustomImage ||
+      (doc.qrPayload ? await renderPaymentQrDataUrl(doc.qrPayload) : '');
   }
   return {
     _id: String(doc._id),
@@ -161,6 +169,7 @@ async function serializeWalletRequest(doc: {
     adminBankName: doc.adminBankName || '',
     adminInstructions: doc.adminInstructions || '',
     qrPayload: doc.qrPayload || '',
+    customQrDataUrl: safeCustomImage,
     qrDataUrl,
     publishedPublicly: Boolean(doc.publishedPublicly),
     adminNote: doc.adminNote || '',
@@ -962,6 +971,7 @@ export async function saveAdminPaymentSettings(
     bankName: string;
     instructions: string;
     qrPayload: string;
+    customQrDataUrl: string;
     isActive: boolean;
   }> = [];
 
@@ -971,6 +981,8 @@ export async function saveAdminPaymentSettings(
     const accountNumber = sanitizePlainString(item?.accountNumber, 80);
     const bankName = sanitizePlainString(item?.bankName, 100);
     const instructions = sanitizePlainString(item?.instructions, 300);
+    const customQrPayload = sanitizePlainString(item?.qrPayload, 1024);
+    const customQrDataUrl = sanitizeRasterQrDataUrl(item?.customQrDataUrl);
     const isActive = item?.isActive !== false;
 
     if (!provider || provider.length < 2) {
@@ -995,6 +1007,7 @@ export async function saveAdminPaymentSettings(
       accountTitle,
       accountNumber,
       bankName,
+      customQrPayload,
     });
 
     normalizedMethods.push({
@@ -1005,6 +1018,7 @@ export async function saveAdminPaymentSettings(
       bankName,
       instructions,
       qrPayload,
+      customQrDataUrl,
       isActive,
     });
   }
@@ -1125,6 +1139,8 @@ export async function respondToWalletRequest(
   const accountNumber = sanitizePlainString(req.body?.accountNumber, 80);
   const bankName = sanitizePlainString(req.body?.bankName, 100);
   const instructions = sanitizePlainString(req.body?.instructions, 300);
+  const customQrPayload = sanitizePlainString(req.body?.qrPayload, 1024);
+  const customQrDataUrl = sanitizeRasterQrDataUrl(req.body?.customQrDataUrl);
   const adminNote = sanitizePlainString(req.body?.adminNote, 300);
   const publishPublicly = Boolean(req.body?.publishPublicly);
 
@@ -1142,6 +1158,7 @@ export async function respondToWalletRequest(
     accountTitle,
     accountNumber,
     bankName,
+    customQrPayload,
   });
 
   const allowed = await WalletRequest.findOneAndUpdate(
@@ -1154,6 +1171,7 @@ export async function respondToWalletRequest(
         adminBankName: bankName,
         adminInstructions: instructions,
         qrPayload,
+        customQrDataUrl,
         publishedPublicly: publishPublicly,
         adminNote,
         respondedByEmail: req.authUser!.email,
@@ -1181,6 +1199,7 @@ export async function respondToWalletRequest(
       bankName,
       instructions,
       qrPayload,
+      customQrDataUrl,
       isActive: true,
     });
     await settings.save();

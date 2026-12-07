@@ -213,7 +213,16 @@ export async function issueCertificateBatch(req: AuthenticatedRequest, res: Resp
   }
 
   const created: string[] = [];
+  const createdCertificates: Array<{
+    certificateId: string;
+    publicToken: string;
+    holderName: string;
+    title: string;
+    issueDate: string;
+    verifyUrl: string;
+  }> = [];
   const skipped: Array<{ row: number; reason: string }> = [];
+  const appBase = getAppBaseUrl(req);
 
   for (let i = 0; i < rows.length; i++) {
     const raw = rows[i] || {};
@@ -281,6 +290,14 @@ export async function issueCertificateBatch(req: AuthenticatedRequest, res: Resp
     });
 
     created.push(certificateId);
+    createdCertificates.push({
+      certificateId,
+      publicToken,
+      holderName,
+      title,
+      issueDate: issueDateObj.toISOString().slice(0, 10),
+      verifyUrl: `${appBase}/?token=${encodeURIComponent(publicToken)}`,
+    });
   }
 
   if (created.length > 0) {
@@ -303,6 +320,7 @@ export async function issueCertificateBatch(req: AuthenticatedRequest, res: Resp
     createdCount: created.length,
     skippedCount: skipped.length,
     createdIds: created,
+    createdCertificates,
     skipped,
   });
 }

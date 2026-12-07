@@ -98,7 +98,7 @@ export function buildAdminVerificationMailto(params: {
   senderName?: string;
   senderAccount?: string;
 }): string {
-  const subject = `Payment Verification Request — ${params.organizationName} [${params.orderRef}]`;
+  const subject = `Payment Verification Request: ${params.organizationName} [${params.orderRef}]`;
   const lines = [
     'Hello CertiShield Admin,',
     '',
@@ -1058,7 +1058,7 @@ export function CheckoutModal({
                               type="text"
                               value={reqMessage}
                               onChange={(e) => setReqMessage(e.target.value)}
-                              placeholder="We want to pay via this wallet — will you allow it?"
+                              placeholder="We want to pay via this wallet. Will you allow it?"
                               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
                             />
                           </div>
@@ -1090,7 +1090,7 @@ export function CheckoutModal({
                             >
                               <span>
                                 Requested <strong>{reqItem.requestedWalletName}</strong>
-                                {reqItem.adminNote ? ` — ${reqItem.adminNote}` : ''}
+                                {reqItem.adminNote ? ` (${reqItem.adminNote})` : ''}
                               </span>
                               <span
                                 className={`font-semibold ${

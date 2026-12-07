@@ -62,7 +62,7 @@ export function PackagesView({
           Renewable certificate credits & unlimited institutional plans
         </h1>
         <p className="mt-3 text-base text-slate-600 leading-relaxed">
-          Start with 50 free trial credits, pay internationally via Paddle, pay in India via
+          Start with 20 free trial credits, pay internationally via Paddle, pay in India via
           Razorpay, or transfer locally via Easypaisa, JazzCash, and Bank QR (or request any custom
           wallet from the administrator).
         </p>

@@ -462,7 +462,7 @@ export function AuthPortal({
                     onChange={(e) => setPackageTier(e.target.value as PackageTierId)}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900"
                   >
-                    <option value="Starter 50">Starter 50 (50 credits · Free Trial)</option>
+                    <option value="Starter 20">Starter 20 (20 credits · Free Trial)</option>
                     <option value="Growth 100">Growth 100 (+100 credits · $49)</option>
                     <option value="Scale 500">Scale 500 (+500 credits · $149)</option>
                     <option value="Enterprise Unlimited">
@@ -470,8 +470,9 @@ export function AuthPortal({
                     </option>
                   </select>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    New organizations start with 50 free trial credits; paid packs activate after
-                    checkout verification.
+                    {packageTier === 'Starter 20'
+                      ? 'New organizations start with 20 free pilot certificate credits upon admin approval.'
+                      : `Accounts begin on 20 free credits only. You must complete payment after sign-in to unlock ${packageTier} and issue beyond 20 certificates.`}
                   </p>
                 </div>
               </div>

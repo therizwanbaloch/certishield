@@ -1,7 +1,12 @@
 import bcrypt from 'bcryptjs';
 import type { Request, Response } from 'express';
 import { getPackageTier, sanitizePlainString, validateEmailStrict } from '../config/packages.ts';
-import { signAuthToken, type AuthenticatedRequest } from '../middlewares/index.ts';
+import {
+  clearAuthSessionCookie,
+  setAuthSessionCookie,
+  signAuthToken,
+  type AuthenticatedRequest,
+} from '../middlewares/index.ts';
 import { AuditLog, Organization, OtpVerification, User } from '../models/index.ts';
 import { generateNumericOtp, hashOtpCode } from '../services/crypto.service.ts';
 import { dispatchTransactionalEmail } from '../services/email.service.ts';
@@ -89,6 +94,7 @@ export async function bootstrapSystemAdmin(req: Request, res: Response): Promise
     organizationId: null,
     tokenVersion: adminUser.tokenVersion,
   });
+  setAuthSessionCookie(req, res, token, 'System Administrator');
 
   res.status(201).json({
     token,
@@ -269,8 +275,8 @@ export async function completeRegister(req: Request, res: Response): Promise<voi
 
   await OtpVerification.deleteMany({ email: emailCheck.normalized, purpose: 'register' });
 
-  const starterTier = getPackageTier('Starter 50');
-  const requestedPaidTier = tier.id !== 'Starter 50' ? tier.id : '';
+  const starterTier = getPackageTier('Starter 20');
+  const requestedPaidTier = tier.id !== 'Starter 20' && tier.id !== 'Starter 50' ? tier.id : '';
 
   const org = await Organization.create({
     name: organizationName,
@@ -318,7 +324,7 @@ export async function completeRegister(req: Request, res: Response): Promise<voi
     organizationId: org._id,
     template: 'ORG_REGISTERED',
     subject: `Welcome to CertiShield — ${org.name} Pending Verification`,
-    textBody: `Your organization ${org.name} has been registered on the Starter 50 trial (50 certificate credits) and is awaiting System Administrator approval.${requestedPaidTier ? ` You can activate ${requestedPaidTier} from the Quota & Billing tab once signed in.` : ''}`,
+    textBody: `Your organization ${org.name} has been registered on the Starter 20 trial (20 certificate credits) and is awaiting System Administrator approval.${requestedPaidTier ? ` Complete payment for ${requestedPaidTier} from Credits & Billing once signed in to unlock full credits.` : ''}`,
     bodySummary: `Registration confirmation sent for ${org.name}.`,
   });
 
@@ -330,6 +336,7 @@ export async function completeRegister(req: Request, res: Response): Promise<voi
     organizationId: String(org._id),
     tokenVersion: user.tokenVersion,
   });
+  setAuthSessionCookie(req, res, token, 'Organization Administrator');
 
   res.status(201).json({
     token,
@@ -431,14 +438,19 @@ export async function loginUser(req: Request, res: Response): Promise<void> {
     summary: `Signed in as ${user.role}.`,
   });
 
+  const role = user.role as
+    | 'System Administrator'
+    | 'Organization Administrator'
+    | 'Certificate Operator';
   const token = signAuthToken({
     userId: String(user._id),
     email: user.email,
     fullName: user.fullName,
-    role: user.role as 'System Administrator' | 'Organization Administrator' | 'Certificate Operator',
+    role,
     organizationId: user.organizationId ? String(user.organizationId) : null,
     tokenVersion: user.tokenVersion,
   });
+  setAuthSessionCookie(req, res, token, role);
 
   res.json({
     token,
@@ -468,6 +480,7 @@ export async function logoutUser(req: AuthenticatedRequest, res: Response): Prom
       summary: `Signed out and invalidated session token.`,
     });
   }
+  clearAuthSessionCookie(req, res);
   res.json({ message: 'Signed out successfully.' });
 }
 

@@ -148,7 +148,7 @@ export async function changeOrgSubscription(req: AuthenticatedRequest, res: Resp
   }
 
   res.status(400).json({
-    error: 'Starter 50 is a one-time free trial allocation. Select a renewable credit package to add more certificate credits.',
+    error: 'Starter 20 is a one-time free trial allocation. Select a renewable credit package to add more certificate credits.',
   });
 }
 

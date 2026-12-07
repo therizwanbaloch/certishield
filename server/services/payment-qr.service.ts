@@ -29,47 +29,80 @@ export function calculateEmvCrc16(payloadWithoutChecksum: string): string {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
-function getProviderSchemeOid(provider: string): string {
+function resolveFinancialInstitutionName(provider: string, bankName?: string): string {
+  if (bankName && bankName.trim()) {
+    return bankName.trim().slice(0, 25);
+  }
   const normalized = provider.trim().toLowerCase();
-  if (normalized.includes('easypaisa')) return 'pk.easypaisa.wallet';
-  if (normalized.includes('jazzcash')) return 'pk.jazzcash.wallet';
-  if (normalized.includes('sadapay')) return 'pk.sadapay.wallet';
-  if (normalized.includes('nayapay')) return 'pk.nayapay.wallet';
-  if (normalized.includes('upaisa')) return 'pk.upaisa.wallet';
-  return 'pk.raast.iban';
+  if (normalized.includes('jazzcash')) return 'Mobilink Microfinance';
+  if (normalized.includes('easypaisa')) return 'Telenor Microfinance';
+  if (normalized.includes('sadapay')) return 'SadaPay';
+  if (normalized.includes('nayapay')) return 'NayaPay';
+  if (normalized.includes('upaisa')) return 'U Microfinance Bank';
+  return provider.trim().slice(0, 25) || 'Raast Pakistan';
+}
+
+function normalizeBeneficiaryAccount(rawAccount: string): string {
+  const compact = rawAccount.replace(/[\s-]+/g, '').trim();
+  if (/^pk[0-9]{2}[a-z0-9]{20}$/i.test(compact)) {
+    return compact.toUpperCase();
+  }
+  // Normalize Pakistani 03XXXXXXXXX mobile number to international +92 / 92 Raast alias format if numeric mobile
+  if (/^03\d{9}$/.test(compact)) {
+    return `92${compact.slice(1)}`;
+  }
+  return compact;
 }
 
 /**
- * Generates an EMVCo / SBP Raast-compliant TLV QR payload with CRC16-CCITT checksum
- * from the Admin's local payment number / IBAN and account title.
+ * Validates raster data URLs (PNG/JPEG/WebP only, blocks SVG/script URLs) when an Admin
+ * uploads their native JazzCash / Easypaisa / Bank app QR screenshot directly.
+ */
+export function sanitizeRasterQrDataUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 450_000) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+/**
+ * Generates an SBP Domestic Interoperable P2P Raast QR payload (Payload Format '02',
+ * Scheme Identifier '30' Raast, Financial Institution Tag '03', Beneficiary IBAN/Raast ID Tag '04',
+ * and CRC16-CCITT Tag '63'), OR preserves an Admin-provided native wallet QR payload string.
  */
 export function buildLocalPaymentQrPayload(params: {
   provider: string;
   accountTitle: string;
   accountNumber: string;
   bankName?: string;
+  customQrPayload?: string;
 }): string {
-  const cleanAccount = params.accountNumber.replace(/\s+/g, '').trim();
+  if (params.customQrPayload && params.customQrPayload.trim().length >= 8) {
+    return params.customQrPayload.trim().slice(0, 1024);
+  }
+
+  const beneficiary = normalizeBeneficiaryAccount(params.accountNumber);
+  const fiName = resolveFinancialInstitutionName(params.provider, params.bankName);
   const cleanTitle = params.accountTitle.trim().slice(0, 25) || 'CertiShield';
-  const scheme = getProviderSchemeOid(params.provider);
 
-  const merchantAccountSub =
-    formatTlv('00', scheme) +
-    formatTlv('01', cleanAccount) +
-    (params.bankName ? formatTlv('02', params.bankName.trim().slice(0, 30)) : '');
-
-  const additionalData = formatTlv('05', params.provider.toUpperCase().slice(0, 20));
-
+  // SBP Interoperable P2P Raast QR template:
+  // Tag 00 = '02' (SBP Domestic P2P Standard)
+  // Tag 01 = '11' (Static reusable QR)
+  // Tag 02 = '30' (Raast scheme)
+  // Tag 03 = Financial Institution Name
+  // Tag 04 = Beneficiary IBAN or Raast ID
+  // Tag 06 = Particulars / Account Title
+  // Tag 63 = CCITT CRC16
   const basePayload =
-    formatTlv('00', '01') +
+    formatTlv('00', '02') +
     formatTlv('01', '11') +
-    formatTlv('26', merchantAccountSub) +
-    formatTlv('52', '0000') +
-    formatTlv('53', '586') +
-    formatTlv('58', 'PK') +
-    formatTlv('59', cleanTitle) +
-    formatTlv('60', 'Pakistan') +
-    formatTlv('62', additionalData);
+    formatTlv('02', '30') +
+    formatTlv('03', fiName) +
+    formatTlv('04', beneficiary) +
+    formatTlv('06', cleanTitle);
 
   const crc = calculateEmvCrc16(basePayload);
   return `${basePayload}6304${crc}`;

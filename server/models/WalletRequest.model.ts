@@ -25,6 +25,7 @@ const WalletRequestSchema = new Schema(
     adminBankName: { type: String, default: '', trim: true },
     adminInstructions: { type: String, default: '', trim: true },
     qrPayload: { type: String, default: '' },
+    customQrDataUrl: { type: String, default: '' },
     publishedPublicly: { type: Boolean, default: false },
     adminNote: { type: String, default: '', trim: true },
     respondedByEmail: { type: String, default: '', trim: true },

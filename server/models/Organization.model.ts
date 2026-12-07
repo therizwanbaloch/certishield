@@ -20,15 +20,16 @@ const OrganizationSchema = new Schema(
     packageTier: {
       type: String,
       enum: [
+        'Starter 20',
         'Starter 50',
         'Growth 100',
         'Scale 500',
         'Enterprise Unlimited',
         'Enterprise 1000+',
       ],
-      default: 'Starter 50',
+      default: 'Starter 20',
     },
-    certificateQuota: { type: Number, default: 50 },
+    certificateQuota: { type: Number, default: 20 },
     certificatesUsed: { type: Number, default: 0 },
     isUnlimited: { type: Boolean, default: false },
     pendingRequestedTier: { type: String, default: '' },

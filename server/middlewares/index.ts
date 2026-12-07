@@ -1,6 +1,9 @@
 export {
   getJwtSecret,
+  getSessionDuration,
   signAuthToken,
+  setAuthSessionCookie,
+  clearAuthSessionCookie,
   requireAuth,
   requireRole,
   type AuthUserContext,

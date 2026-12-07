@@ -13,6 +13,7 @@ const LocalPaymentMethodSchema = new Schema(
     bankName: { type: String, default: '', trim: true },
     instructions: { type: String, default: '', trim: true },
     qrPayload: { type: String, default: '' },
+    customQrDataUrl: { type: String, default: '' },
     isActive: { type: Boolean, default: true },
   },
   { _id: false }

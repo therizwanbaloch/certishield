@@ -1,9 +1,11 @@
 import {
+  AlertCircle,
   Building2,
   CheckCircle2,
   CreditCard,
   FileSearch,
   Flag,
+  ImageUp,
   Mail,
   MessageSquare,
   Plus,
@@ -15,8 +17,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { apiRequest, formatDateTimeShort } from '../lib/api';
+import { decodeQrFromImageFile } from '../lib/qrDecode';
 import type {
   AdminPaymentSettingsResponse,
   AuditLogEntry,
@@ -63,6 +66,8 @@ export function AdminConsole({ user }: AdminConsoleProps) {
     totalVerifications: 0,
     openDisputes: 0,
   });
+  const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
+  const [pendingWalletCount, setPendingWalletCount] = useState(0);
 
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [orgStatusFilter, setOrgStatusFilter] = useState('All');
@@ -99,6 +104,9 @@ export function AdminConsole({ user }: AdminConsoleProps) {
     instructions: '',
     adminNote: '',
     publishPublicly: false,
+    customQrPayload: '',
+    customQrDataUrl: '',
+    qrDecodeNote: '',
   });
   const [declineModalReq, setDeclineModalReq] = useState<WalletRequest | null>(null);
   const [declineReason, setDeclineReason] = useState('');
@@ -113,13 +121,24 @@ export function AdminConsole({ user }: AdminConsoleProps) {
   const [razorpayEnabled, setRazorpayEnabled] = useState(true);
   const [razorpayConfigured, setRazorpayConfigured] = useState(false);
   const [localMethods, setLocalMethods] = useState<LocalPaymentMethod[]>([]);
+  const [localQrFeedback, setLocalQrFeedback] = useState<Record<number, string>>({});
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsErr, setSettingsErr] = useState('');
   const [settingsMsg, setSettingsMsg] = useState('');
 
   const loadAdminOverview = useCallback(async () => {
-    const res = await apiRequest<{ stats: typeof stats }>('/admin/overview');
-    setStats(res.stats);
+    const [overviewRes, pendingPayRes, pendingWalletRes] = await Promise.all([
+      apiRequest<{ stats: typeof stats }>('/admin/overview'),
+      apiRequest<{ orders: PaymentOrder[] }>('/admin/payments?status=Pending%20Verification').catch(
+        () => ({ orders: [] })
+      ),
+      apiRequest<{ requests: WalletRequest[] }>('/admin/wallet-requests?status=Pending').catch(
+        () => ({ requests: [] })
+      ),
+    ]);
+    setStats(overviewRes.stats);
+    setPendingPaymentsCount(pendingPayRes.orders.length);
+    setPendingWalletCount(pendingWalletRes.requests.length);
   }, []);
 
   const loadOrganizations = useCallback(async () => {
@@ -227,7 +246,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
         method: 'PATCH',
         body: { action: 'verify' },
       });
-      await Promise.all([loadPaymentOrders(), loadOrganizations()]);
+      await Promise.all([loadAdminOverview(), loadPaymentOrders(), loadOrganizations()]);
     } catch (err) {
       setPaymentErr(err instanceof Error ? err.message : 'Unable to verify payment.');
     } finally {
@@ -247,7 +266,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
       });
       setRejectModalOrder(null);
       setRejectReason('');
-      await loadPaymentOrders();
+      await Promise.all([loadAdminOverview(), loadPaymentOrders()]);
     } catch (err) {
       setPaymentErr(err instanceof Error ? err.message : 'Unable to reject payment.');
     } finally {
@@ -265,7 +284,14 @@ export function AdminConsole({ user }: AdminConsoleProps) {
         method: 'PATCH',
         body: {
           action: 'allow',
-          ...allowForm,
+          accountTitle: allowForm.accountTitle,
+          accountNumber: allowForm.accountNumber,
+          bankName: allowForm.bankName,
+          instructions: allowForm.instructions,
+          adminNote: allowForm.adminNote,
+          publishPublicly: allowForm.publishPublicly,
+          customQrPayload: allowForm.customQrPayload,
+          customQrDataUrl: allowForm.customQrDataUrl,
         },
       });
       setAllowModalReq(null);
@@ -276,8 +302,11 @@ export function AdminConsole({ user }: AdminConsoleProps) {
         instructions: '',
         adminNote: '',
         publishPublicly: false,
+        customQrPayload: '',
+        customQrDataUrl: '',
+        qrDecodeNote: '',
       });
-      await Promise.all([loadWalletRequests(), loadPaymentSettings()]);
+      await Promise.all([loadAdminOverview(), loadWalletRequests(), loadPaymentSettings()]);
     } catch (err) {
       setWalletActionErr(
         err instanceof Error ? err.message : 'Unable to allow wallet request.'
@@ -340,16 +369,68 @@ export function AdminConsole({ user }: AdminConsoleProps) {
               ...item,
               ...patch,
               qrDataUrl:
-                patch.provider !== undefined ||
-                patch.accountTitle !== undefined ||
-                patch.accountNumber !== undefined ||
-                patch.bankName !== undefined
-                  ? ''
-                  : item.qrDataUrl,
+                patch.qrDataUrl !== undefined
+                  ? patch.qrDataUrl
+                  : patch.provider !== undefined ||
+                      patch.accountTitle !== undefined ||
+                      patch.accountNumber !== undefined ||
+                      patch.bankName !== undefined
+                    ? ''
+                    : item.qrDataUrl,
             }
           : item
       )
     );
+  };
+
+  const handleUploadLocalQrImage = async (index: number, e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSettingsErr('');
+    try {
+      const decoded = await decodeQrFromImageFile(file);
+      if (decoded.qrPayload) {
+        handleUpdateLocalMethod(index, {
+          qrPayload: decoded.qrPayload,
+          customQrDataUrl: decoded.compactPngDataUrl,
+          qrDataUrl: decoded.compactPngDataUrl,
+        });
+        setLocalQrFeedback((prev) => ({
+          ...prev,
+          [index]: 'Official wallet QR decoded. Click Save Payment Settings to publish.',
+        }));
+      } else {
+        handleUpdateLocalMethod(index, {
+          customQrDataUrl: decoded.compactPngDataUrl,
+          qrDataUrl: decoded.compactPngDataUrl,
+        });
+        setLocalQrFeedback((prev) => ({
+          ...prev,
+          [index]: 'QR image uploaded as display QR. For best compatibility, crop tightly to the QR square.',
+        }));
+      }
+    } catch (err) {
+      setSettingsErr(err instanceof Error ? err.message : 'Could not read QR image.');
+    }
+  };
+
+  const handleUploadAllowWalletQrImage = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setWalletActionErr('');
+    try {
+      const decoded = await decodeQrFromImageFile(file);
+      setAllowForm((prev) => ({
+        ...prev,
+        customQrPayload: decoded.qrPayload || prev.customQrPayload,
+        customQrDataUrl: decoded.compactPngDataUrl || prev.customQrDataUrl,
+        qrDecodeNote: decoded.qrPayload
+          ? 'Official wallet QR decoded and ready.'
+          : 'Uploaded QR screenshot attached.',
+      }));
+    } catch (err) {
+      setWalletActionErr(err instanceof Error ? err.message : 'Could not read uploaded QR.');
+    }
   };
 
   const handleRemoveLocalMethod = (index: number) => {
@@ -376,6 +457,8 @@ export function AdminConsole({ user }: AdminConsoleProps) {
             bankName: m.bankName,
             instructions: m.instructions,
             isActive: m.isActive,
+            qrPayload: m.qrPayload || '',
+            customQrDataUrl: m.customQrDataUrl || '',
           })),
         },
       });
@@ -386,6 +469,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
       setRazorpayEnabled(res.razorpayEnabled);
       setRazorpayConfigured(res.razorpayConfigured);
       setLocalMethods(res.localMethods);
+      setLocalQrFeedback({});
       setSettingsMsg(
         'Payment configuration saved and live QR codes updated for all local accounts.'
       );
@@ -410,20 +494,66 @@ export function AdminConsole({ user }: AdminConsoleProps) {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
-      <div className="border-b border-slate-200 pb-5">
-        <p className="text-xs font-semibold tracking-wide text-blue-700">
-          System Administrator Governance Console
-        </p>
-        <h1 className="mt-1 text-2xl font-bold text-slate-950">
-          Registry Approvals, Payment Verification & Audit Logs
-        </h1>
-        <p className="mt-1 text-xs text-slate-600">Signed in as {user.email}</p>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-5">
+        <div>
+          <p className="text-xs font-semibold tracking-wide text-blue-700">
+            System Administrator Governance Console
+          </p>
+          <h1 className="mt-1 text-2xl font-bold text-slate-950">
+            Registry Governance, Payments & Compliance Dashboard
+          </h1>
+          <p className="mt-1 text-xs text-slate-600">Signed in as {user.email}</p>
+        </div>
+
+        {(stats.pendingOrgs > 0 || pendingPaymentsCount > 0 || pendingWalletCount > 0) && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {stats.pendingOrgs > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOrgStatusFilter('Pending');
+                  setTab('organizations');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+              >
+                <AlertCircle className="h-3.5 w-3.5 text-amber-700" />
+                <span>{stats.pendingOrgs} Org Approval(s)</span>
+              </button>
+            )}
+            {pendingPaymentsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentFilter('Pending Verification');
+                  setTab('payments');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 font-semibold text-blue-900 hover:bg-blue-100 whitespace-nowrap"
+              >
+                <CreditCard className="h-3.5 w-3.5 text-blue-700" />
+                <span>{pendingPaymentsCount} Payment(s) to Verify</span>
+              </button>
+            )}
+            {pendingWalletCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWalletFilter('Pending');
+                  setTab('wallet-requests');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-900 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <MessageSquare className="h-3.5 w-3.5 text-blue-700" />
+                <span>{pendingWalletCount} Wallet Request(s)</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* KPI Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Pending Queue</p>
+          <p className="text-xs text-slate-500">Pending Orgs</p>
           <p className="mt-1 text-2xl font-bold text-amber-700 tabular-nums">{stats.pendingOrgs}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -433,8 +563,10 @@ export function AdminConsole({ user }: AdminConsoleProps) {
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Suspended</p>
-          <p className="mt-1 text-2xl font-bold text-red-700 tabular-nums">{stats.suspendedOrgs}</p>
+          <p className="text-xs text-slate-500">Pending Payments</p>
+          <p className="mt-1 text-2xl font-bold text-blue-700 tabular-nums">
+            {pendingPaymentsCount}
+          </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Total Certificates</p>
@@ -458,15 +590,15 @@ export function AdminConsole({ user }: AdminConsoleProps) {
       <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 w-fit">
         {(
           [
-            ['organizations', 'Organizations', Building2],
-            ['payments', 'Payments Queue', CreditCard],
-            ['wallet-requests', 'Wallet Requests', MessageSquare],
-            ['payment-settings', 'Payment Settings', Settings],
-            ['audit', 'Audit Logs', FileSearch],
-            ['disputes', 'Disputes', Flag],
-            ['notifications', 'Email Log', Mail],
+            ['organizations', 'Organizations', Building2, stats.pendingOrgs],
+            ['payments', 'Payments Queue', CreditCard, pendingPaymentsCount],
+            ['wallet-requests', 'Wallet Requests', MessageSquare, pendingWalletCount],
+            ['payment-settings', 'Payment Settings', Settings, 0],
+            ['audit', 'Audit Logs', FileSearch, 0],
+            ['disputes', 'Disputes', Flag, stats.openDisputes],
+            ['notifications', 'Email Log', Mail, 0],
           ] as const
-        ).map(([id, label, Icon]) => (
+        ).map(([id, label, Icon, count]) => (
           <button
             key={id}
             type="button"
@@ -477,6 +609,11 @@ export function AdminConsole({ user }: AdminConsoleProps) {
           >
             <Icon className="h-3.5 w-3.5" />
             <span>{label}</span>
+            {count > 0 && (
+              <span className="font-mono text-[11px] font-bold text-blue-700 tabular-nums">
+                ({count})
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -739,7 +876,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
               </h2>
               <p className="text-xs text-slate-500">
                 When an organization asks to pay via an unlisted wallet, allow it and enter your
-                receiving number—an instant QR code is generated for them.
+                receiving number or upload your wallet QR code.
               </p>
             </div>
             <select
@@ -831,6 +968,9 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                               instructions: '',
                               adminNote: '',
                               publishPublicly: false,
+                              customQrPayload: '',
+                              customQrDataUrl: '',
+                              qrDecodeNote: '',
                             });
                             setWalletActionErr('');
                           }}
@@ -937,11 +1077,12 @@ export function AdminConsole({ user }: AdminConsoleProps) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-950">
-                  Local Wallets & Bank Accounts (QR Auto-Generated)
+                  Local Wallets & Bank Accounts (Raast SBP QR & Native QR Upload)
                 </h2>
                 <p className="text-xs text-slate-600">
-                  Enter account title and mobile/IBAN number. Save to generate or update each
-                  account&apos;s scannable payment QR code.
+                  Enter your IBAN or account number for SBP Raast QR generation, OR upload an
+                  official QR screenshot directly from your JazzCash, Easypaisa, or Bank app so any
+                  wallet scans it cleanly.
                 </p>
               </div>
               <button
@@ -1053,7 +1194,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                         <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                           <input
                             type="checkbox"
@@ -1066,18 +1207,56 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                           <span>Visible on Public & Checkout Pages</span>
                         </label>
 
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveLocalMethod(idx)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>Remove</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100">
+                            <ImageUp className="h-3.5 w-3.5" />
+                            <span>Upload Official Wallet QR</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleUploadLocalQrImage(idx, e)}
+                              className="sr-only"
+                            />
+                          </label>
+
+                          {method.customQrDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleUpdateLocalMethod(idx, {
+                                  customQrDataUrl: '',
+                                  qrPayload: '',
+                                  qrDataUrl: '',
+                                });
+                                setLocalQrFeedback((prev) => ({
+                                  ...prev,
+                                  [idx]: 'Switched back to SBP Raast auto QR generation.',
+                                }));
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              Reset to Auto QR
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveLocalMethod(idx)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
                       </div>
+                      {localQrFeedback[idx] && (
+                        <p className="text-[11px] font-medium text-emerald-700">
+                          {localQrFeedback[idx]}
+                        </p>
+                      )}
                     </div>
 
-                    {/* Auto-Generated QR Code Preview */}
+                    {/* Auto-Generated or Native Wallet QR Preview */}
                     <div className="lg:col-span-3 flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-3 text-center">
                       {method.qrDataUrl ? (
                         <>
@@ -1088,13 +1267,17 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                           />
                           <p className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                             <QrCode className="h-3 w-3" />
-                            <span>Live QR Generated</span>
+                            <span>
+                              {method.customQrDataUrl
+                                ? 'Official Wallet QR Ready'
+                                : 'Raast SBP QR Ready'}
+                            </span>
                           </p>
                         </>
                       ) : (
                         <div className="py-6 text-[11px] text-slate-500 space-y-1">
                           <QrCode className="mx-auto h-7 w-7 text-slate-400" />
-                          <p>Click Save to auto-generate QR code</p>
+                          <p>Save to generate QR or upload wallet QR image</p>
                         </div>
                       )}
                     </div>
@@ -1443,6 +1626,35 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
                   />
                 </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs">
+                    <p className="font-semibold text-slate-900">
+                      Official Wallet QR Screenshot (Optional)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Upload a screenshot from your JazzCash, Easypaisa, or Bank app so their exact
+                      native QR renders, or leave blank to auto-generate an SBP Raast QR.
+                    </p>
+                  </div>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-50 whitespace-nowrap">
+                    <ImageUp className="h-3.5 w-3.5" />
+                    <span>Upload QR Image</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => void handleUploadAllowWalletQrImage(e)}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+                {allowForm.qrDecodeNote && (
+                  <p className="text-[11px] font-semibold text-emerald-700">
+                    {allowForm.qrDecodeNote}
+                  </p>
+                )}
               </div>
 
               <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
