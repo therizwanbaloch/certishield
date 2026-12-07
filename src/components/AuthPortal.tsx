@@ -89,7 +89,7 @@ export function AuthPortal({
           portalScope: 'organization',
         },
       });
-      setAuthToken(res.token);
+      setAuthToken(res.token, 'organization');
       onAuthenticated(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed.');
@@ -160,7 +160,7 @@ export function AuthPortal({
           otpCode: otpCode.trim(),
         },
       });
-      setAuthToken(res.token);
+      setAuthToken(res.token, 'organization');
       onAuthenticated(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'OTP verification failed.');

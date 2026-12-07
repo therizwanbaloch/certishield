@@ -467,6 +467,15 @@ export async function loginUser(req: Request, res: Response): Promise<void> {
 }
 
 export async function logoutUser(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const scope =
+    req.query?.portal === 'admin'
+      ? 'admin'
+      : req.query?.portal === 'organization'
+        ? 'organization'
+        : req.authUser?.role === 'System Administrator'
+          ? 'admin'
+          : 'organization';
+
   if (req.authUser) {
     await User.findByIdAndUpdate(req.authUser.userId, { $inc: { tokenVersion: 1 } });
     await AuditLog.create({
@@ -480,7 +489,7 @@ export async function logoutUser(req: AuthenticatedRequest, res: Response): Prom
       summary: `Signed out and invalidated session token.`,
     });
   }
-  clearAuthSessionCookie(req, res);
+  clearAuthSessionCookie(req, res, scope);
   res.json({ message: 'Signed out successfully.' });
 }
 

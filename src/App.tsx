@@ -54,7 +54,8 @@ function pathForTab(tab: ActiveTab): string {
 export default function App() {
   const [adminRoute, setAdminRoute] = useState<boolean>(isOnAdminRoute);
   const [activeTab, setActiveTab] = useState<ActiveTab>(getInitialPublicTab);
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [adminUser, setAdminUser] = useState<AuthUser | null>(null);
+  const [orgUser, setOrgUser] = useState<AuthUser | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [hydratingSession, setHydratingSession] = useState(true);
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>(() =>
@@ -74,21 +75,36 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Rehydrate HttpOnly cookie session across page refreshes
+  // Rehydrate isolated portal HttpOnly cookie sessions independently across page refreshes
   useEffect(() => {
     let active = true;
-    apiRequest<{ user: AuthUser; organization: Organization | null }>('/auth/me')
-      .then((res) => {
-        if (!active) return;
-        setUser(res.user);
-        setOrganization(res.organization);
-      })
-      .catch(() => {
-        // No active session cookie or expired token
-      })
-      .finally(() => {
-        if (active) setHydratingSession(false);
-      });
+    Promise.all([
+      apiRequest<{ user: AuthUser; organization: Organization | null }>(
+        '/auth/me?portal=organization'
+      )
+        .then((res) => {
+          if (!active) return;
+          if (res.user.role !== 'System Administrator') {
+            setOrgUser(res.user);
+            setOrganization(res.organization);
+          }
+        })
+        .catch(() => {
+          // No active organization session cookie
+        }),
+      apiRequest<{ user: AuthUser; organization: Organization | null }>('/auth/me?portal=admin')
+        .then((res) => {
+          if (!active) return;
+          if (res.user.role === 'System Administrator') {
+            setAdminUser(res.user);
+          }
+        })
+        .catch(() => {
+          // No active admin session cookie
+        }),
+    ]).finally(() => {
+      if (active) setHydratingSession(false);
+    });
     return () => {
       active = false;
     };
@@ -116,30 +132,36 @@ export default function App() {
     user: AuthUser;
     organization: Organization | null;
   }) => {
-    setAuthToken(payload.token);
-    setUser(payload.user);
-    setOrganization(payload.organization);
     if (payload.user.role === 'System Administrator') {
+      setAuthToken(payload.token, 'admin');
+      setAdminUser(payload.user);
       if (!isOnAdminRoute()) {
         window.history.pushState({}, '', ADMIN_PATH);
         setAdminRoute(true);
       }
     } else {
+      setAuthToken(payload.token, 'organization');
+      setOrgUser(payload.user);
+      setOrganization(payload.organization);
       window.history.pushState({}, '', ISSUER_PATH);
       setAdminRoute(false);
       setActiveTab('issuer');
     }
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (scope: 'admin' | 'organization') => {
     try {
-      await apiRequest('/auth/logout', { method: 'POST' });
+      await apiRequest(`/auth/logout?portal=${scope}`, { method: 'POST' });
     } catch {
       // Clear state regardless of network outcome
     }
-    setAuthToken(null);
-    setUser(null);
-    setOrganization(null);
+    setAuthToken(null, scope);
+    if (scope === 'admin') {
+      setAdminUser(null);
+    } else {
+      setOrgUser(null);
+      setOrganization(null);
+    }
     window.history.pushState({}, '', '/');
     setAdminRoute(false);
     setActiveTab('verify');
@@ -163,9 +185,9 @@ export default function App() {
     }
     return (
       <AdminAccessPortal
-        user={user}
+        user={adminUser}
         onAuthenticated={handleAuthenticated}
-        onSignOut={() => void handleSignOut()}
+        onSignOut={() => void handleSignOut('admin')}
         onReturnPublic={() => navigateToPublic('verify')}
       />
     );
@@ -182,7 +204,7 @@ export default function App() {
       return;
     }
     if (tab === 'packages') {
-      if (user && activeTab === 'issuer') {
+      if (orgUser && activeTab === 'issuer') {
         navigateToPublic('packages');
       } else {
         navigateToPublic('verify', 'packages-section');
@@ -197,7 +219,7 @@ export default function App() {
       return (
         <VerifyPortal
           currentOrg={organization}
-          isOrgAdmin={user?.role === 'Organization Administrator'}
+          isOrgAdmin={orgUser?.role === 'Organization Administrator'}
           onOpenAuth={(mode = 'login') => {
             setAuthInitialMode(mode);
             navigateToPublic('auth');
@@ -212,7 +234,7 @@ export default function App() {
       return (
         <PackagesView
           currentOrg={organization}
-          isOrgAdmin={user?.role === 'Organization Administrator'}
+          isOrgAdmin={orgUser?.role === 'Organization Administrator'}
           onSelectTierForRegistration={handleSelectTierForRegistration}
           onOrganizationUpdated={setOrganization}
         />
@@ -238,7 +260,7 @@ export default function App() {
           </div>
         );
       }
-      if (!user) {
+      if (!orgUser) {
         return (
           <AuthPortal
             initialMode="login"
@@ -247,7 +269,7 @@ export default function App() {
           />
         );
       }
-      if (user.role === 'System Administrator') {
+      if (orgUser.role === 'System Administrator') {
         return (
           <div className="mx-auto max-w-2xl px-4 py-16 text-center space-y-4">
             <ShieldAlert className="mx-auto h-10 w-10 text-blue-700" />
@@ -263,7 +285,7 @@ export default function App() {
       }
       return (
         <OrgDashboard
-          user={user}
+          user={orgUser}
           organization={organization}
           onOrganizationUpdated={setOrganization}
           onOpenPackagesPage={() => navigateToPublic('packages')}
@@ -279,8 +301,8 @@ export default function App() {
       <TopNav
         activeTab={activeTab}
         onNavigate={handleTopNav}
-        user={user}
-        onSignOut={() => void handleSignOut()}
+        user={orgUser}
+        onSignOut={() => void handleSignOut('organization')}
       />
 
       <div className="flex-1">{renderMainContent()}</div>

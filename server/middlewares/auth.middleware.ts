@@ -6,7 +6,11 @@ import { User } from '../models/index.ts';
 // Ephemeral fallback signing key when JWT_SECRET is not set in environment
 const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString('hex');
 
-export const AUTH_COOKIE_NAME = 'certishield_session';
+export const ADMIN_COOKIE_NAME = 'certishield_admin_session';
+export const ORG_COOKIE_NAME = 'certishield_org_session';
+export const LEGACY_COOKIE_NAME = 'certishield_session';
+
+export type PortalScope = 'admin' | 'organization';
 
 export function getJwtSecret(): string {
   return process.env.JWT_SECRET?.trim() || EPHEMERAL_JWT_SECRET;
@@ -35,6 +39,10 @@ export function getSessionDuration(role: AuthUserContext['role']): {
   return { expiresIn: '7d', maxAgeSeconds: 7 * 24 * 60 * 60 };
 }
 
+export function getCookieNameForRole(role: AuthUserContext['role']): string {
+  return role === 'System Administrator' ? ADMIN_COOKIE_NAME : ORG_COOKIE_NAME;
+}
+
 export function signAuthToken(user: AuthUserContext): string {
   const { expiresIn } = getSessionDuration(user.role);
   return jwt.sign(
@@ -58,16 +66,9 @@ function isHttpsRequest(req: Request): boolean {
   return req.secure || req.protocol === 'https';
 }
 
-export function setAuthSessionCookie(
-  req: Request,
-  res: Response,
-  token: string,
-  role: AuthUserContext['role']
-): void {
-  const { maxAgeSeconds } = getSessionDuration(role);
-  const secure = isHttpsRequest(req);
+function buildCookieString(name: string, value: string, maxAgeSeconds: number, secure: boolean): string {
   const parts = [
-    `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    `${name}=${encodeURIComponent(value)}`,
     'Path=/',
     `Max-Age=${maxAgeSeconds}`,
     'HttpOnly',
@@ -77,23 +78,39 @@ export function setAuthSessionCookie(
   } else {
     parts.push('SameSite=Lax');
   }
-  res.setHeader('Set-Cookie', parts.join('; '));
+  return parts.join('; ');
 }
 
-export function clearAuthSessionCookie(req: Request, res: Response): void {
+export function setAuthSessionCookie(
+  req: Request,
+  res: Response,
+  token: string,
+  role: AuthUserContext['role']
+): void {
+  const { maxAgeSeconds } = getSessionDuration(role);
   const secure = isHttpsRequest(req);
-  const parts = [
-    `${AUTH_COOKIE_NAME}=`,
-    'Path=/',
-    'Max-Age=0',
-    'HttpOnly',
-  ];
-  if (secure) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
-  } else {
-    parts.push('SameSite=Lax');
+  const cookieName = getCookieNameForRole(role);
+  // Set portal-specific cookie AND expire any old shared legacy cookie so portals never collide
+  res.setHeader('Set-Cookie', [
+    buildCookieString(cookieName, token, maxAgeSeconds, secure),
+    buildCookieString(LEGACY_COOKIE_NAME, '', 0, secure),
+  ]);
+}
+
+export function clearAuthSessionCookie(
+  req: Request,
+  res: Response,
+  scope: 'admin' | 'organization' | 'all' = 'all'
+): void {
+  const secure = isHttpsRequest(req);
+  const cookiesToClear: string[] = [buildCookieString(LEGACY_COOKIE_NAME, '', 0, secure)];
+  if (scope === 'admin' || scope === 'all') {
+    cookiesToClear.push(buildCookieString(ADMIN_COOKIE_NAME, '', 0, secure));
   }
-  res.setHeader('Set-Cookie', parts.join('; '));
+  if (scope === 'organization' || scope === 'all') {
+    cookiesToClear.push(buildCookieString(ORG_COOKIE_NAME, '', 0, secure));
+  }
+  res.setHeader('Set-Cookie', cookiesToClear);
 }
 
 function parseCookieValue(cookieHeader: string | undefined, name: string): string {
@@ -114,6 +131,17 @@ function parseCookieValue(cookieHeader: string | undefined, name: string): strin
   return '';
 }
 
+function detectRequestPortalScope(req: Request): PortalScope | null {
+  const url = (req.originalUrl || req.url || '').toLowerCase();
+  if (url.startsWith('/api/admin') || req.query?.portal === 'admin') {
+    return 'admin';
+  }
+  if (url.startsWith('/api/org') || req.query?.portal === 'organization') {
+    return 'organization';
+  }
+  return null;
+}
+
 export async function requireAuth(
   req: AuthenticatedRequest,
   res: Response,
@@ -121,11 +149,20 @@ export async function requireAuth(
 ): Promise<void> {
   try {
     const authHeader = req.headers.authorization;
+    const portalScope = detectRequestPortalScope(req);
+
     let token = '';
     if (authHeader && authHeader.startsWith('Bearer ')) {
       token = authHeader.slice(7).trim();
+    } else if (portalScope === 'admin') {
+      token = parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME);
+    } else if (portalScope === 'organization') {
+      token = parseCookieValue(req.headers.cookie, ORG_COOKIE_NAME);
     } else {
-      token = parseCookieValue(req.headers.cookie, AUTH_COOKIE_NAME);
+      token =
+        parseCookieValue(req.headers.cookie, ORG_COOKIE_NAME) ||
+        parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME) ||
+        parseCookieValue(req.headers.cookie, LEGACY_COOKIE_NAME);
     }
 
     if (!token) {
@@ -171,7 +208,9 @@ export function requireRole(...roles: AuthUserContext['role'][]) {
       return;
     }
     if (!roles.includes(req.authUser.role)) {
-      res.status(403).json({ error: 'You do not have permission to perform this action.' });
+      res.status(403).json({
+        error: `You do not have permission to perform this action (signed in as ${req.authUser.role}; requires ${roles.join(' or ')}).`,
+      });
       return;
     }
     next();

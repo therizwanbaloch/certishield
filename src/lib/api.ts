@@ -1,11 +1,22 @@
-let authTokenMemory: string | null = null;
+let adminTokenMemory: string | null = null;
+let orgTokenMemory: string | null = null;
 
-export function setAuthToken(token: string | null): void {
-  authTokenMemory = token;
+export function setAuthToken(
+  token: string | null,
+  scope: 'admin' | 'organization' | 'all' = 'all'
+): void {
+  if (scope === 'admin') {
+    adminTokenMemory = token;
+  } else if (scope === 'organization') {
+    orgTokenMemory = token;
+  } else {
+    adminTokenMemory = token;
+    orgTokenMemory = token;
+  }
 }
 
-export function getAuthToken(): string | null {
-  return authTokenMemory;
+export function getAuthToken(scope: 'admin' | 'organization' = 'organization'): string | null {
+  return scope === 'admin' ? adminTokenMemory : orgTokenMemory;
 }
 
 const DISPOSABLE_DOMAINS = new Set([
@@ -80,8 +91,15 @@ export async function apiRequest<T>(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  if (authTokenMemory) {
-    headers.Authorization = `Bearer ${authTokenMemory}`;
+  const isAdminPath = path.startsWith('/admin') || path.includes('portal=admin');
+  const isOrgPath = path.startsWith('/org') || path.includes('portal=organization');
+  const tokenToUse = isAdminPath
+    ? adminTokenMemory
+    : isOrgPath
+      ? orgTokenMemory
+      : null;
+  if (tokenToUse) {
+    headers.Authorization = `Bearer ${tokenToUse}`;
   }
 
   const response = await fetch(`/api${path}`, {

@@ -65,7 +65,7 @@ export function AdminAccessPortal({
           portalScope: 'admin',
         },
       });
-      setAuthToken(res.token);
+      setAuthToken(res.token, 'admin');
       onAuthenticated(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Administrator authentication failed.');
@@ -97,7 +97,7 @@ export function AdminAccessPortal({
           passcode,
         },
       });
-      setAuthToken(res.token);
+      setAuthToken(res.token, 'admin');
       onAuthenticated(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to claim System Administrator seat.');
