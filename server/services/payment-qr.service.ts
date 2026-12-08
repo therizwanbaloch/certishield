@@ -55,13 +55,24 @@ function normalizeBeneficiaryAccount(rawAccount: string): string {
 }
 
 /**
- * Validates raster data URLs (PNG/JPEG/WebP only, blocks SVG/script URLs) when an Admin
- * uploads their native JazzCash / Easypaisa / Bank app QR screenshot directly.
+ * Validates raster image URLs (Cloudinary HTTPS or PNG/JPEG/WebP data URLs; blocks SVG/script URLs)
+ * when an Admin uploads their native JazzCash / Easypaisa / Bank app QR screenshot directly.
  */
 export function sanitizeRasterQrDataUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 450_000) return '';
+  if (!trimmed) return '';
+  if (trimmed.startsWith('https://res.cloudinary.com/') && trimmed.length <= 600) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' && parsed.hostname === 'res.cloudinary.com') {
+        return trimmed;
+      }
+    } catch {
+      return '';
+    }
+  }
+  if (trimmed.length > 450_000) return '';
   if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
     return trimmed;
   }

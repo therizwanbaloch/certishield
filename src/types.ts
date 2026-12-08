@@ -101,10 +101,15 @@ export interface WalletRequest {
 export interface PublicPaymentMethodsResponse {
   paddleEnabled: boolean;
   paddleConfigured: boolean;
+  localTransfersEnabled: boolean;
+  localProviderLabels: string[];
+}
+
+export interface OrgCheckoutMethodsResponse {
+  paddleEnabled: boolean;
+  paddleConfigured: boolean;
   paddleEnvironment: 'sandbox' | 'production';
   paddleClientToken: string;
-  razorpayEnabled: boolean;
-  razorpayConfigured: boolean;
   adminContactEmail: string;
   localMethods: LocalPaymentMethod[];
 }
@@ -114,8 +119,7 @@ export interface AdminPaymentSettingsResponse {
   paddleEnabled: boolean;
   paddleConfigured: boolean;
   paddleEnvironment: 'sandbox' | 'production';
-  razorpayEnabled: boolean;
-  razorpayConfigured: boolean;
+  cloudinaryConfigured?: boolean;
   localMethods: LocalPaymentMethod[];
 }
 
@@ -130,11 +134,9 @@ export interface PaymentOrder {
   grantsUnlimited: boolean;
   amountUsd: number;
   amountPkr: number;
-  gateway: 'paddle' | 'razorpay' | 'local';
+  gateway: 'paddle' | 'local';
   status: 'Created' | 'Pending Verification' | 'Verified' | 'Rejected';
   paddleTransactionId?: string;
-  razorpayOrderId?: string;
-  razorpayPaymentId?: string;
   localMethodId?: string;
   walletRequestId?: string;
   localProvider?: string;

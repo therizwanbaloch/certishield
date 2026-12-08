@@ -2,7 +2,6 @@ import express from 'express';
 import {
   getPublicPaymentMethods,
   handlePaddleWebhook,
-  handleRazorpayWebhook,
 } from '../controllers/payment.controller.ts';
 import {
   getCertificateQr,
@@ -18,7 +17,6 @@ export function createPublicRoutes() {
   router.get('/packages', getPackagesCatalog);
   router.get('/payments/methods', safeHandler(getPublicPaymentMethods));
   router.post('/webhooks/paddle', safeHandler(handlePaddleWebhook));
-  router.post('/webhooks/razorpay', safeHandler(handleRazorpayWebhook));
   router.get('/verify', verifyRateLimiter, safeHandler(verifyCertificate));
   router.get('/certificates/:certificateId/qr', safeHandler(getCertificateQr));
   router.post('/disputes', verifyRateLimiter, safeHandler(submitDisputeReport));

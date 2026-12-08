@@ -62,6 +62,7 @@ export default function App() {
     typeof window !== 'undefined' && normalizePathname() === '/register' ? 'register' : 'login'
   );
   const [preselectedTier, setPreselectedTier] = useState<PackageTierId>('Growth 100');
+  const [homeResetNonce, setHomeResetNonce] = useState(0);
 
   useEffect(() => {
     const onPopState = () => {
@@ -113,11 +114,17 @@ export default function App() {
   const navigateToPublic = (tab: ActiveTab, sectionId?: string) => {
     const targetPath = pathForTab(tab);
     const currentPath = normalizePathname();
-    if (adminRoute || currentPath !== targetPath) {
+    const hasSearchParams =
+      typeof window !== 'undefined' && Boolean(window.location.search);
+
+    if (adminRoute || currentPath !== targetPath || (tab === 'verify' && !sectionId && hasSearchParams)) {
       window.history.pushState({}, '', targetPath);
       setAdminRoute(false);
     }
     setActiveTab(tab);
+    if (tab === 'verify' && !sectionId) {
+      setHomeResetNonce((prev) => prev + 1);
+    }
     if (sectionId) {
       setTimeout(() => {
         document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
@@ -165,6 +172,7 @@ export default function App() {
     window.history.pushState({}, '', '/');
     setAdminRoute(false);
     setActiveTab('verify');
+    setHomeResetNonce((prev) => prev + 1);
   };
 
   const handleSelectTierForRegistration = (tier: PackageTierId) => {
@@ -220,6 +228,7 @@ export default function App() {
         <VerifyPortal
           currentOrg={organization}
           isOrgAdmin={orgUser?.role === 'Organization Administrator'}
+          homeResetNonce={homeResetNonce}
           onOpenAuth={(mode = 'login') => {
             setAuthInitialMode(mode);
             navigateToPublic('auth');
@@ -308,46 +317,67 @@ export default function App() {
       <div className="flex-1">{renderMainContent()}</div>
 
       <footer className="no-print border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col sm:flex-row items-center justify-between gap-4 px-4 py-7 sm:px-6 lg:px-8 text-xs text-slate-500">
-          <div className="flex items-center gap-3">
-            <BrandLogo size="sm" />
-            <span className="text-slate-300" aria-hidden="true">
-              ·
-            </span>
-            <span>Institutional Credential Verification Platform</span>
+        <div className="mx-auto flex max-w-7xl flex-col lg:flex-row items-start lg:items-center justify-between gap-6 px-4 py-8 sm:px-6 lg:px-8 text-xs text-slate-500">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-3">
+              <BrandLogo size="sm" />
+              <span className="text-slate-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-medium text-slate-700">Credential Verification Platform</span>
+            </div>
+            <p className="text-slate-500">
+              Verify academic and professional credentials through a centralized digital registry.
+            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-6">
-            <button
-              type="button"
-              onClick={() => navigateToPublic('verify', 'verify-section')}
-              className="hover:text-slate-950 whitespace-nowrap"
-            >
-              Verify Credential
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToPublic('verify', 'architecture-section')}
-              className="hover:text-slate-950 whitespace-nowrap"
-            >
-              How It Works
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToPublic('verify', 'packages-section')}
-              className="hover:text-slate-950 whitespace-nowrap"
-            >
-              Packages
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthInitialMode('register');
-                navigateToPublic('auth');
-              }}
-              className="hover:text-slate-950 whitespace-nowrap"
-            >
-              Register Institution
-            </button>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-8">
+            <div className="flex flex-wrap items-center gap-5">
+              <button
+                type="button"
+                onClick={() => navigateToPublic('verify', 'verify-section')}
+                className="hover:text-slate-950 whitespace-nowrap"
+              >
+                Verify Credential
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPublic('verify', 'architecture-section')}
+                className="hover:text-slate-950 whitespace-nowrap"
+              >
+                How It Works
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPublic('verify', 'packages-section')}
+                className="hover:text-slate-950 whitespace-nowrap"
+              >
+                Packages
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthInitialMode('register');
+                  navigateToPublic('auth');
+                }}
+                className="hover:text-slate-950 whitespace-nowrap"
+              >
+                Register Institution
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthInitialMode('login');
+                  navigateToPublic('auth');
+                }}
+                className="hover:text-slate-950 whitespace-nowrap"
+              >
+                Issuer Sign In
+              </button>
+            </div>
+            <span className="text-slate-400 whitespace-nowrap">
+              © 2026 CertiShield. All rights reserved.
+            </span>
           </div>
         </div>
       </footer>

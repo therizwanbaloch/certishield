@@ -122,13 +122,12 @@ export function AdminConsole({ user }: AdminConsoleProps) {
   const [walletActionErr, setWalletActionErr] = useState('');
   const [processingWalletId, setProcessingWalletId] = useState<string | null>(null);
 
-  // Payment Settings state (Admin email, Paddle Intl, Razorpay India, local QR accounts)
+  // Payment Settings state (Admin email, Paddle Intl, Cloudinary storage, local QR accounts)
   const [adminContactEmail, setAdminContactEmail] = useState('');
   const [paddleEnabled, setPaddleEnabled] = useState(true);
   const [paddleConfigured, setPaddleConfigured] = useState(false);
   const [paddleEnvironment, setPaddleEnvironment] = useState<'sandbox' | 'production'>('sandbox');
-  const [razorpayEnabled, setRazorpayEnabled] = useState(true);
-  const [razorpayConfigured, setRazorpayConfigured] = useState(false);
+  const [cloudinaryConfigured, setCloudinaryConfigured] = useState(false);
   const [localMethods, setLocalMethods] = useState<LocalPaymentMethod[]>([]);
   const [localQrFeedback, setLocalQrFeedback] = useState<Record<number, string>>({});
   const [savingSettings, setSavingSettings] = useState(false);
@@ -193,8 +192,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
     setPaddleEnabled(res.paddleEnabled);
     setPaddleConfigured(res.paddleConfigured);
     setPaddleEnvironment(res.paddleEnvironment);
-    setRazorpayEnabled(res.razorpayEnabled);
-    setRazorpayConfigured(res.razorpayConfigured);
+    setCloudinaryConfigured(Boolean(res.cloudinaryConfigured));
     setLocalMethods(res.localMethods || []);
   }, []);
 
@@ -488,7 +486,6 @@ export function AdminConsole({ user }: AdminConsoleProps) {
         body: {
           adminContactEmail,
           paddleEnabled,
-          razorpayEnabled,
           localMethods: localMethods.map((m) => ({
             methodId: m.methodId,
             provider: m.provider,
@@ -506,8 +503,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
       setPaddleEnabled(res.paddleEnabled);
       setPaddleConfigured(res.paddleConfigured);
       setPaddleEnvironment(res.paddleEnvironment);
-      setRazorpayEnabled(res.razorpayEnabled);
-      setRazorpayConfigured(res.razorpayConfigured);
+      setCloudinaryConfigured(Boolean(res.cloudinaryConfigured));
       setLocalMethods(res.localMethods);
       setLocalQrFeedback({});
       setSettingsMsg(
@@ -958,21 +954,10 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                         <strong>{order.senderName}</strong> ({order.senderAccount}) · TID:{' '}
                         <strong className="font-mono text-slate-950">{order.transactionId}</strong>
                       </p>
-                    ) : order.gateway === 'paddle' ? (
+                    ) : (
                       <p className="text-slate-600">
                         Paddle International · Transaction:{' '}
                         <span className="font-mono">{order.paddleTransactionId}</span>
-                      </p>
-                    ) : (
-                      <p className="text-slate-600">
-                        Razorpay India · Order:{' '}
-                        <span className="font-mono">{order.razorpayOrderId}</span>
-                        {order.razorpayPaymentId && (
-                          <>
-                            {' '}
-                            · Payment: <span className="font-mono">{order.razorpayPaymentId}</span>
-                          </>
-                        )}
                       </p>
                     )}
 
@@ -1177,12 +1162,12 @@ export function AdminConsole({ user }: AdminConsoleProps) {
           <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
             <div>
               <h2 className="text-base font-bold text-slate-950">
-                International, India & Verification Email Settings
+                International Gateway, Cloud Media &amp; Verification Email Settings
               </h2>
               <p className="mt-1 text-xs text-slate-600">
-                Paddle handles international global cards & PayPal (with Pakistan payouts), Razorpay
-                is scoped strictly for India, and local wallets auto-generate live scannable QR
-                codes.
+                Paddle handles international cards &amp; PayPal, Cloudinary hosts uploaded receipts
+                and wallet QR screenshots, and local wallets stay private inside authenticated
+                checkout.
               </p>
             </div>
 
@@ -1198,7 +1183,8 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                 className="w-full max-w-md rounded-xl border border-slate-300 px-3.5 py-2 text-xs text-slate-900"
               />
               <p className="mt-1 text-[11px] text-slate-500">
-                Shown publicly on checkout and receives wallet requests & local payment alerts.
+                Shown only inside authenticated issuer checkout and receives wallet requests &amp;
+                local payment alerts.
               </p>
             </div>
 
@@ -1224,21 +1210,15 @@ export function AdminConsole({ user }: AdminConsoleProps) {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-                <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-900 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={razorpayEnabled}
-                    onChange={(e) => setRazorpayEnabled(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-blue-700"
-                  />
-                  <span>Enable India Checkout Only (Razorpay)</span>
-                </label>
+                <p className="text-xs font-semibold text-slate-900">
+                  Cloudinary Receipt &amp; Wallet QR Storage
+                </p>
                 <p className="text-[11px] text-slate-600">
-                  Server Credentials:{' '}
-                  <strong className={razorpayConfigured ? 'text-emerald-700' : 'text-amber-700'}>
-                    {razorpayConfigured
-                      ? 'RAZORPAY_KEY_ID & SECRET Configured'
-                      : 'Add RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in server env'}
+                  Status:{' '}
+                  <strong className={cloudinaryConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                    {cloudinaryConfigured
+                      ? 'Active (Signed Cloud Upload to certishield folders)'
+                      : 'Add CLOUDINARY_CLOUD_NAME, API_KEY & API_SECRET in server env'}
                   </strong>
                 </p>
               </div>
@@ -1505,7 +1485,6 @@ export function AdminConsole({ user }: AdminConsoleProps) {
               <option value="CERT_CORRECTED">CERT_CORRECTED</option>
               <option value="CERT_REVOKED">CERT_REVOKED</option>
               <option value="PAYMENT_VERIFIED_PADDLE">PAYMENT_VERIFIED_PADDLE</option>
-              <option value="PAYMENT_VERIFIED_RAZORPAY">PAYMENT_VERIFIED_RAZORPAY</option>
               <option value="LOCAL_PAYMENT_SUBMITTED">LOCAL_PAYMENT_SUBMITTED</option>
               <option value="PAYMENT_VERIFIED_ADMIN">PAYMENT_VERIFIED_ADMIN</option>
               <option value="PAYMENT_REJECTED_ADMIN">PAYMENT_REJECTED_ADMIN</option>

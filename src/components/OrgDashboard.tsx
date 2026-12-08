@@ -32,10 +32,10 @@ import type {
   NotificationLogEntry,
   OperatorAccount,
   Organization,
+  OrgCheckoutMethodsResponse,
   PackageTier,
   PackageTierId,
   PaymentOrder,
-  PublicPaymentMethodsResponse,
   WalletRequest,
 } from '../types';
 import { buildAdminVerificationMailto, CheckoutModal } from './CheckoutModal';
@@ -229,7 +229,9 @@ export function OrgDashboard({
       isOrgAdmin
         ? apiRequest<{ orders: PaymentOrder[] }>('/org/payments')
         : Promise.resolve({ orders: [] }),
-      apiRequest<PublicPaymentMethodsResponse>('/payments/methods').catch(() => null),
+      isOrgAdmin
+        ? apiRequest<OrgCheckoutMethodsResponse>('/org/payments/methods').catch(() => null)
+        : Promise.resolve(null),
       isOrgAdmin
         ? apiRequest<{ requests: WalletRequest[] }>('/org/wallet-requests').catch(() => ({
             requests: [],
@@ -1388,16 +1390,10 @@ export function OrgDashboard({
                                 <p className="font-medium text-slate-900">
                                   {o.gateway === 'paddle'
                                     ? 'Paddle International'
-                                    : o.gateway === 'razorpay'
-                                      ? 'Razorpay India'
-                                      : o.localProvider}
+                                    : o.localProvider}
                                 </p>
                                 <p className="font-mono text-slate-500">
-                                  {o.transactionId ||
-                                    o.paddleTransactionId ||
-                                    o.razorpayPaymentId ||
-                                    o.razorpayOrderId ||
-                                    'N/A'}
+                                  {o.transactionId || o.paddleTransactionId || 'N/A'}
                                 </p>
                               </td>
                               <td className="px-5 py-3 tabular-nums whitespace-nowrap">

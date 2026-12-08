@@ -111,7 +111,14 @@ export function AdminAccessPortal({
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6 lg:px-8">
           <div className="flex items-center gap-4">
-            <BrandLogo />
+            <button
+              type="button"
+              onClick={onReturnPublic}
+              aria-label="Return to CertiShield homepage"
+              className="cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+            >
+              <BrandLogo />
+            </button>
             <span className="text-xs font-medium text-slate-500">Governance Access</span>
           </div>
           <div className="flex items-center gap-3">

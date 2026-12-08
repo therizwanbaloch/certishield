@@ -17,7 +17,7 @@ const PaymentOrderSchema = new Schema(
     grantsUnlimited: { type: Boolean, default: false },
     amountUsd: { type: Number, required: true },
     amountPkr: { type: Number, required: true },
-    gateway: { type: String, enum: ['paddle', 'razorpay', 'local'], required: true },
+    gateway: { type: String, enum: ['paddle', 'local'], required: true },
     status: {
       type: String,
       enum: ['Created', 'Pending Verification', 'Verified', 'Rejected'],
@@ -25,9 +25,6 @@ const PaymentOrderSchema = new Schema(
       index: true,
     },
     paddleTransactionId: { type: String, default: '', index: true },
-    razorpayOrderId: { type: String, default: '', index: true },
-    razorpayPaymentId: { type: String, default: '' },
-    razorpaySignature: { type: String, default: '' },
     localMethodId: { type: String, default: '' },
     walletRequestId: { type: String, default: '' },
     localProvider: { type: String, default: '' },

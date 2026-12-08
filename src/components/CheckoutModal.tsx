@@ -2,7 +2,6 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  CreditCard,
   Globe,
   ImageUp,
   Mail,
@@ -16,31 +15,15 @@ import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } fr
 import { apiRequest } from '../lib/api';
 import type {
   Organization,
+  OrgCheckoutMethodsResponse,
   PackageTier,
   PackageTierId,
   PaymentOrder,
-  PublicPaymentMethodsResponse,
   WalletRequest,
 } from '../types';
 
 declare global {
   interface Window {
-    Razorpay?: new (options: {
-      key: string;
-      amount: number;
-      currency: string;
-      name: string;
-      description: string;
-      order_id: string;
-      prefill?: { name?: string; email?: string };
-      theme?: { color?: string };
-      handler: (response: {
-        razorpay_order_id: string;
-        razorpay_payment_id: string;
-        razorpay_signature: string;
-      }) => void | Promise<void>;
-      modal?: { ondismiss?: () => void };
-    }) => { open: () => void };
     Paddle?: {
       Environment?: { set: (env: 'sandbox' | 'production') => void };
       Initialize: (options: {
@@ -148,8 +131,8 @@ export function CheckoutModal({
     'Growth 100';
 
   const [selectedTierId, setSelectedTierId] = useState<PackageTierId>(defaultPaidTier);
-  const [gateway, setGateway] = useState<'paddle' | 'razorpay' | 'local'>('paddle');
-  const [paymentMethods, setPaymentMethods] = useState<PublicPaymentMethodsResponse | null>(null);
+  const [gateway, setGateway] = useState<'paddle' | 'local'>('paddle');
+  const [paymentMethods, setPaymentMethods] = useState<OrgCheckoutMethodsResponse | null>(null);
   const [walletRequests, setWalletRequests] = useState<WalletRequest[]>([]);
   const [loadingMethods, setLoadingMethods] = useState(true);
   const [selectedOptionKey, setSelectedOptionKey] = useState('');
@@ -182,7 +165,7 @@ export function CheckoutModal({
   const loadChannels = useCallback(async () => {
     try {
       const [payRes, walletRes] = await Promise.all([
-        apiRequest<PublicPaymentMethodsResponse>('/payments/methods'),
+        apiRequest<OrgCheckoutMethodsResponse>('/org/payments/methods'),
         apiRequest<{ requests: WalletRequest[] }>('/org/wallet-requests').catch(() => ({
           requests: [],
         })),
@@ -200,8 +183,6 @@ export function CheckoutModal({
       if (!payRes.paddleEnabled || !payRes.paddleConfigured) {
         if (payRes.localMethods.length > 0 || allowedCustom.length > 0) {
           setGateway('local');
-        } else if (payRes.razorpayEnabled && payRes.razorpayConfigured) {
-          setGateway('razorpay');
         }
       }
     } catch (err) {
@@ -338,80 +319,7 @@ export function CheckoutModal({
     }
   };
 
-  // 2. India Checkout via Razorpay
-  const handleRazorpayCheckout = async () => {
-    if (!selectedTier) return;
-    setErrorMsg('');
-    setSubmitting(true);
-    try {
-      const orderInit = await apiRequest<{
-        orderRef: string;
-        razorpayOrderId: string;
-        keyId: string;
-        amount: number;
-        currency: string;
-        packageTier: PackageTierId;
-        prefill: { name: string; email: string };
-      }>('/org/payments/razorpay/order', {
-        method: 'POST',
-        body: { packageTier: selectedTier.id },
-      });
-
-      const loaded = await loadExternalScript(
-        'https://checkout.razorpay.com/v1/checkout.js',
-        () => Boolean(window.Razorpay)
-      );
-      if (!loaded || !window.Razorpay) {
-        throw new Error(
-          'Unable to load Razorpay Checkout script. Check your internet connection or use Local Transfer.'
-        );
-      }
-
-      const rzp = new window.Razorpay({
-        key: orderInit.keyId,
-        amount: orderInit.amount,
-        currency: orderInit.currency,
-        name: 'CertiShield India',
-        description: `${selectedTier.name} Credit Pack (${orderInit.orderRef})`,
-        order_id: orderInit.razorpayOrderId,
-        prefill: orderInit.prefill,
-        theme: { color: '#1d4ed8' },
-        handler: async (paymentResp) => {
-          try {
-            const verified = await apiRequest<{
-              order: PaymentOrder;
-              organization: Organization | null;
-            }>('/org/payments/razorpay/verify', {
-              method: 'POST',
-              body: paymentResp,
-            });
-            if (verified.organization) {
-              onOrganizationUpdated(verified.organization);
-              setVerifiedSuccessOrg(verified.organization);
-            }
-            onOrderSubmitted?.(verified.order);
-          } catch (verifyErr) {
-            setErrorMsg(
-              verifyErr instanceof Error
-                ? verifyErr.message
-                : 'Razorpay payment verification failed.'
-            );
-          } finally {
-            setSubmitting(false);
-          }
-        },
-        modal: {
-          ondismiss: () => setSubmitting(false),
-        },
-      });
-      rzp.open();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to initialize Razorpay checkout.');
-      setSubmitting(false);
-    }
-  };
-
-  // 3. Local Transfer Submit (Public Account or Allowed Custom Wallet)
+  // 2. Local Transfer Submit (Public Account or Allowed Custom Wallet)
   const handleLocalPaymentSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedTier || !activeLocalOption) return;
@@ -672,10 +580,10 @@ export function CheckoutModal({
               )}
             </div>
 
-            {/* Step 2: 3 Regional/Global Payment Gateways */}
+            {/* Step 2: International & Local Payment Gateways */}
             <div className="space-y-4">
               <p className="text-xs font-semibold text-slate-700">2. Choose Payment Method</p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => {
@@ -693,27 +601,6 @@ export function CheckoutModal({
                     <p>International (Paddle)</p>
                     <p className="font-normal text-slate-500">
                       Global Visa / Mastercard / PayPal / Apple Pay
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg('');
-                    setGateway('razorpay');
-                  }}
-                  className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-left text-xs font-semibold transition-colors ${
-                    gateway === 'razorpay'
-                      ? 'border-blue-700 bg-blue-50 text-blue-900'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <CreditCard className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div>
-                    <p>India Only (Razorpay)</p>
-                    <p className="font-normal text-slate-500">
-                      UPI, Indian Cards & NetBanking
                     </p>
                   </div>
                 </button>
@@ -751,13 +638,11 @@ export function CheckoutModal({
                   ) : !paymentMethods?.paddleConfigured ? (
                     <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-1.5">
                       <p className="font-semibold">
-                        Paddle International Keys Pending on Server
+                        Paddle International Checkout Not Yet Configured
                       </p>
                       <p>
-                        Add <code className="font-mono">PADDLE_API_KEY</code> and{' '}
-                        <code className="font-mono">PADDLE_CLIENT_TOKEN</code> in your server
-                        environment variables to activate Global Visa/Mastercard/PayPal checkout, or
-                        use <strong>Local Wallets & QR</strong>.
+                        Paddle credentials are pending server configuration. Please complete your
+                        top-up using <strong>Local Wallets & QR</strong> in the meantime.
                       </p>
                     </div>
                   ) : (
@@ -781,50 +666,6 @@ export function CheckoutModal({
                           {submitting
                             ? 'Opening International Checkout...'
                             : `Pay $${selectedTier?.priceMonthly || 0} via Paddle`}
-                        </span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              ) : gateway === 'razorpay' ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-                  {!paymentMethods?.razorpayEnabled ? (
-                    <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-4">
-                      India checkout via Razorpay is currently disabled by the administrator. For
-                      payments outside India, choose <strong>International (Paddle)</strong> or{' '}
-                      <strong>Local Wallets & QR</strong>.
-                    </div>
-                  ) : !paymentMethods?.razorpayConfigured ? (
-                    <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-1.5">
-                      <p className="font-semibold">Razorpay (India) API Keys Pending on Server</p>
-                      <p>
-                        Set <code className="font-mono">RAZORPAY_KEY_ID</code> and{' '}
-                        <code className="font-mono">RAZORPAY_KEY_SECRET</code> for India UPI / card
-                        payments, or switch to <strong>International (Paddle)</strong> /{' '}
-                        <strong>Local Wallets & QR</strong>.
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-start gap-3 text-xs text-slate-600">
-                        <ShieldCheck className="mt-0.5 h-4 w-4 text-emerald-700 shrink-0" />
-                        <p className="leading-relaxed">
-                          Dedicated gateway for Indian organizations (UPI, RuPay, Visa/Mastercard
-                          India, NetBanking). Signature is verified cryptographically before credits
-                          are added.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={submitting || !selectedTier}
-                        onClick={() => void handleRazorpayCheckout()}
-                        className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
-                      >
-                        <CreditCard className="h-4 w-4" />
-                        <span>
-                          {submitting
-                            ? 'Opening Razorpay India...'
-                            : `Pay via Razorpay India (${selectedTier?.name})`}
                         </span>
                       </button>
                     </>

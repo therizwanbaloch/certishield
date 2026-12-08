@@ -1,4 +1,4 @@
-import { ArrowRight, Check, CreditCard, Globe, Mail, QrCode } from 'lucide-react';
+import { ArrowRight, Check, Globe, ShieldCheck, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../lib/api';
 import type {
@@ -56,15 +56,14 @@ export function PackagesView({
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-10">
       <div className="max-w-3xl">
         <p className="text-xs font-semibold tracking-wide text-blue-700">
-          Certificate Credit Packs & Enterprise Licensing
+          Packages &amp; Pricing
         </p>
         <h1 className="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 [text-wrap:balance]">
-          Renewable certificate credits & unlimited institutional plans
+          Plans Designed for Every Institution
         </h1>
         <p className="mt-3 text-base text-slate-600 leading-relaxed">
-          Start with 20 free trial credits, pay internationally via Paddle, pay in India via
-          Razorpay, or transfer locally via Easypaisa, JazzCash, and Bank QR (or request any custom
-          wallet from the administrator).
+          Choose a package based on your institution&apos;s certificate issuance requirements.
+          Start with 20 free certificate credits and upgrade whenever you need additional capacity.
         </p>
       </div>
 
@@ -97,7 +96,12 @@ export function PackagesView({
               const isFreeTrial = tier.priceMonthly <= 0;
               const disabledForSignedInOrg = Boolean(isOrgAdmin && currentOrg && isFreeTrial);
 
-              let buttonLabel = `Start with ${tier.name}`;
+              let buttonLabel =
+                tier.priceMonthly <= 0
+                  ? 'Start Free'
+                  : tier.isUnlimited
+                    ? 'Choose Enterprise'
+                    : `Choose ${tier.name}`;
               if (isOrgAdmin && currentOrg) {
                 if (isFreeTrial) {
                   buttonLabel = isCurrent ? 'Free Trial Active' : 'Starter Trial Used';
@@ -140,15 +144,13 @@ export function PackagesView({
 
                     <div className="mt-5 pb-5 border-b border-slate-100">
                       <p className="text-2xl font-bold text-slate-950 tabular-nums">
-                        {tier.priceMonthly > 0 ? `$${tier.priceMonthly}` : 'Free Trial'}
+                        {tier.priceMonthly > 0 ? `$${tier.priceMonthly} USD` : 'Free'}
                       </p>
-                      <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                        {tier.isUnlimited
-                          ? `PKR ${tier.pricePkr.toLocaleString()} · Unlimited certificates`
-                          : tier.pricePkr > 0
-                            ? `PKR ${tier.pricePkr.toLocaleString()} · +${tier.quota.toLocaleString()} credits`
-                            : `${tier.quota.toLocaleString()} starter credits`}
-                      </p>
+                      {tier.pricePkr > 0 && (
+                        <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                          PKR {tier.pricePkr.toLocaleString()}
+                        </p>
+                      )}
                     </div>
 
                     <ul className="mt-5 space-y-2.5 text-xs text-slate-700">
@@ -181,21 +183,32 @@ export function PackagesView({
             })}
           </div>
 
-          {/* Concrete Limits Comparison Matrix */}
+          {!isOrgAdmin && (
+            <p className="text-xs text-slate-500">
+              <strong className="font-semibold text-slate-700">Note:</strong> All newly registered
+              institutions start with the free Starter 20 plan after approval. Paid packages can be
+              purchased later through the Issuer Billing section.
+            </p>
+          )}
+
+          {/* Package Comparison Matrix */}
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <div className="border-b border-slate-200 px-6 py-4">
-              <h2 className="text-base font-bold text-slate-950">
-                Credit Pack Limits & Entitlement Matrix
+              <p className="text-xs font-semibold tracking-wide text-blue-700">
+                Package Comparison
+              </p>
+              <h2 className="mt-0.5 text-base font-bold text-slate-950">
+                Compare Package Features
               </h2>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                   <tr>
-                    <th className="px-6 py-3.5">Capability</th>
+                    <th className="px-6 py-3.5">Feature</th>
                     {packages.map((p) => (
                       <th key={p.id} className="px-6 py-3.5 tabular-nums">
-                        {p.name}
+                        {p.isUnlimited ? 'Enterprise' : p.name}
                       </th>
                     ))}
                   </tr>
@@ -207,7 +220,7 @@ export function PackagesView({
                     </td>
                     {packages.map((p) => (
                       <td key={p.id} className="px-6 py-3.5 font-mono tabular-nums">
-                        {p.isUnlimited ? 'Unlimited' : `${p.quota.toLocaleString()} credits`}
+                        {p.isUnlimited ? 'Unlimited' : p.quota.toLocaleString()}
                       </td>
                     ))}
                   </tr>
@@ -215,7 +228,7 @@ export function PackagesView({
                     <td className="px-6 py-3.5 font-medium text-slate-900">Operator Seats</td>
                     {packages.map((p) => (
                       <td key={p.id} className="px-6 py-3.5 tabular-nums">
-                        {p.maxOperators === null ? 'Unlimited' : `${p.maxOperators} seats`}
+                        {p.maxOperators === null ? 'Unlimited' : p.maxOperators}
                       </td>
                     ))}
                   </tr>
@@ -223,20 +236,28 @@ export function PackagesView({
                     <td className="px-6 py-3.5 font-medium text-slate-900">Batch CSV Issuance</td>
                     {packages.map((p) => (
                       <td key={p.id} className="px-6 py-3.5">
-                        {p.batchCsv ? 'Up to 250 rows / batch' : 'Single issuance only'}
+                        {p.batchCsv ? 'Yes' : 'No'}
                       </td>
                     ))}
                   </tr>
                   <tr>
-                    <td className="px-6 py-3.5 font-medium text-slate-900">Partner REST API Key</td>
+                    <td className="px-6 py-3.5 font-medium text-slate-900">Maximum Batch Size</td>
+                    {packages.map((p) => (
+                      <td key={p.id} className="px-6 py-3.5 tabular-nums">
+                        {p.batchCsv ? '250' : '—'}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="px-6 py-3.5 font-medium text-slate-900">Partner REST API</td>
                     {packages.map((p) => (
                       <td key={p.id} className="px-6 py-3.5">
-                        {p.partnerApi ? 'Included' : 'Not included'}
+                        {p.partnerApi ? 'Yes' : 'No'}
                       </td>
                     ))}
                   </tr>
                   <tr>
-                    <td className="px-6 py-3.5 font-medium text-slate-900">Support SLA</td>
+                    <td className="px-6 py-3.5 font-medium text-slate-900">Support</td>
                     {packages.map((p) => (
                       <td key={p.id} className="px-6 py-3.5">
                         {p.supportLevel}
@@ -248,92 +269,54 @@ export function PackagesView({
             </div>
           </div>
 
-          {/* Accepted Payment Methods & Live Admin QR Accounts */}
-          {paymentMethods && (
+          {/* Supported Payment Channels Summary (No Private QR or Contact Details Exposed Publicly) */}
+          {paymentMethods && (paymentMethods.paddleEnabled || paymentMethods.localTransfersEnabled) && (
             <div className="border-t border-slate-200 pt-10 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h2 className="text-lg font-bold text-slate-950">
-                    Accepted Online & Local Payment Channels
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-600">
-                    Pay online via card or transfer locally using an official admin-verified QR
-                    account below.
-                  </p>
-                </div>
-                {paymentMethods.adminContactEmail && (
-                  <a
-                    href={`mailto:${encodeURIComponent(
-                      paymentMethods.adminContactEmail
-                    )}?subject=${encodeURIComponent('CertiShield Credit Payment Verification')}`}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    <Mail className="h-3.5 w-3.5 text-blue-700" />
-                    <span>Verification Email: {paymentMethods.adminContactEmail}</span>
-                  </a>
-                )}
+              <div>
+                <p className="text-xs font-semibold tracking-wide text-blue-700">
+                  Payment Methods
+                </p>
+                <h2 className="mt-1 text-lg font-bold text-slate-950">
+                  Secure &amp; Convenient Payments
+                </h2>
+                <p className="mt-1 text-xs text-slate-600">
+                  Purchase additional certificate credits through the available payment methods in
+                  your authenticated Issuer Billing section.
+                </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {paymentMethods.paddleEnabled && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-5 space-y-2">
                     <div className="flex items-center gap-2 text-slate-950">
                       <Globe className="h-4 w-4 text-blue-700 shrink-0" />
-                      <h3 className="text-sm font-bold">International (Paddle)</h3>
+                      <h3 className="text-sm font-bold">International Payments</h3>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      {paymentMethods.paddleConfigured
-                        ? 'Global Visa, Mastercard, PayPal, Apple Pay & Google Pay with automatic tax handling and instant credit activation.'
-                        : 'Global card & PayPal checkout is enabled and awaiting Paddle merchant keys; local QR transfers remain active.'}
+                      Pay using supported international payment methods through Paddle, including
+                      Visa, Mastercard, PayPal, Apple Pay, and Google Pay, where available.
                     </p>
                   </div>
                 )}
 
-                {paymentMethods.razorpayEnabled && (
+                {paymentMethods.localTransfersEnabled && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-5 space-y-2">
                     <div className="flex items-center gap-2 text-slate-950">
-                      <CreditCard className="h-4 w-4 text-blue-700 shrink-0" />
-                      <h3 className="text-sm font-bold">India Only (Razorpay)</h3>
+                      <Smartphone className="h-4 w-4 text-blue-700 shrink-0" />
+                      <h3 className="text-sm font-bold">Local Payments</h3>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      {paymentMethods.razorpayConfigured
-                        ? 'UPI, RuPay, domestic Indian cards, and NetBanking with cryptographic server verification.'
-                        : 'India UPI/card checkout is enabled and awaiting Razorpay keys; International Paddle and local QR remain active.'}
+                      {paymentMethods.localProviderLabels.length > 0
+                        ? `Pay through supported local wallet and bank transfer options, including ${paymentMethods.localProviderLabels.join(', ')}. `
+                        : 'Pay through supported local wallet and bank transfer options. '}
+                      Additional payment methods may be requested through the billing system.
+                    </p>
+                    <p className="inline-flex items-center gap-1.5 pt-1 text-[11px] font-semibold text-slate-700">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                      <span>Payment account details and QR codes are available after institution sign-in.</span>
                     </p>
                   </div>
                 )}
-
-                {paymentMethods.localMethods.map((method) => (
-                  <div
-                    key={method.methodId}
-                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 flex items-center gap-4"
-                  >
-                    <img
-                      src={method.qrDataUrl}
-                      alt={`${method.provider} QR`}
-                      referrerPolicy="no-referrer"
-                      className="h-24 w-24 shrink-0 rounded-lg border border-slate-200 bg-white p-1 object-contain"
-                    />
-                    <div className="min-w-0 space-y-1 text-xs">
-                      <p className="inline-flex items-center gap-1 font-bold text-slate-950">
-                        <QrCode className="h-3.5 w-3.5 text-blue-700 shrink-0" />
-                        <span>
-                          {method.provider}
-                          {method.bankName ? ` · ${method.bankName}` : ''}
-                        </span>
-                      </p>
-                      <p className="text-slate-700 font-medium truncate">{method.accountTitle}</p>
-                      <p className="font-mono font-semibold text-slate-900 tabular-nums">
-                        {method.accountNumber}
-                      </p>
-                      {method.instructions && (
-                        <p className="text-[11px] text-slate-500 line-clamp-2">
-                          {method.instructions}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                ))}
               </div>
             </div>
           )}

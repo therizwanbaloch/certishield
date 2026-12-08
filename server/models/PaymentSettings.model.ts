@@ -24,7 +24,6 @@ const PaymentSettingsSchema = new Schema(
     key: { type: String, required: true, unique: true, default: 'default' },
     adminContactEmail: { type: String, default: '', lowercase: true, trim: true },
     paddleEnabled: { type: Boolean, default: true },
-    razorpayEnabled: { type: Boolean, default: true },
     localMethods: { type: [LocalPaymentMethodSchema], default: [] },
   },
   { timestamps: true }

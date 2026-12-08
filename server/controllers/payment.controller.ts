@@ -15,6 +15,10 @@ import {
   User,
   WalletRequest,
 } from '../models/index.ts';
+import {
+  isCloudinaryConfigured,
+  storeImageInCloudinary,
+} from '../services/cloudinary.service.ts';
 import { dispatchTransactionalEmail } from '../services/email.service.ts';
 import {
   buildLocalPaymentQrPayload,
@@ -42,43 +46,10 @@ export function isPaddleConfigured(): boolean {
   return Boolean(apiKey && clientToken);
 }
 
-function getRazorpayCredentials(): { keyId: string; keySecret: string; currency: string } {
-  return {
-    keyId: process.env.RAZORPAY_KEY_ID?.trim() || '',
-    keySecret: process.env.RAZORPAY_KEY_SECRET?.trim() || '',
-    currency: (process.env.RAZORPAY_CURRENCY?.trim() || 'INR').toUpperCase(),
-  };
-}
-
-export function isRazorpayConfigured(): boolean {
-  const { keyId, keySecret } = getRazorpayCredentials();
-  return Boolean(keyId && keySecret);
-}
-
 function generateOrderRef(): string {
   const year = new Date().getFullYear();
   const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
   return `ORD-${year}-${suffix}`;
-}
-
-function sanitizeReceiptImageDataUrl(raw: unknown): { valid: boolean; value: string } {
-  if (raw === undefined || raw === null || raw === '') {
-    return { valid: true, value: '' };
-  }
-  if (typeof raw !== 'string') {
-    return { valid: false, value: '' };
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return { valid: true, value: '' };
-  }
-  if (trimmed.length > 1_600_000) {
-    return { valid: false, value: '' };
-  }
-  if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
-    return { valid: false, value: '' };
-  }
-  return { valid: true, value: trimmed };
 }
 
 async function getOrCreatePaymentSettings() {
@@ -97,7 +68,6 @@ async function getOrCreatePaymentSettings() {
       key: 'default',
       adminContactEmail: defaultEmail,
       paddleEnabled: true,
-      razorpayEnabled: true,
       localMethods: [],
     });
   }
@@ -228,8 +198,32 @@ async function applyVerifiedPackageToOrganization(params: {
   );
 }
 
-// Public: Return active admin-configured payment channels & QR codes
+// Public: High-level summary of accepted payment channels (no QR images or personal account details)
 export async function getPublicPaymentMethods(_req: Request, res: Response): Promise<void> {
+  const settings = await getOrCreatePaymentSettings();
+  const activeLocal = (settings.localMethods || []).filter(
+    (m: { isActive?: boolean; provider?: string }) => m.isActive !== false
+  );
+  const paddleConfigured = isPaddleConfigured();
+  const paddleEnabled = settings.paddleEnabled !== false;
+  const localProviderLabels = Array.from(
+    new Set(
+      activeLocal
+        .map((m: { provider?: string }) => sanitizePlainString(m.provider, 40))
+        .filter(Boolean)
+    )
+  );
+
+  res.json({
+    paddleEnabled,
+    paddleConfigured,
+    localTransfersEnabled: activeLocal.length > 0,
+    localProviderLabels,
+  });
+}
+
+// Authenticated Org Admin: Full checkout channels including Paddle client token and admin local QR accounts
+export async function getOrgCheckoutMethods(_req: AuthenticatedRequest, res: Response): Promise<void> {
   const settings = await getOrCreatePaymentSettings();
   const localMethods = await serializeMethodsWithQr(settings.localMethods || [], true);
   const paddle = getPaddleCredentials();
@@ -241,8 +235,6 @@ export async function getPublicPaymentMethods(_req: Request, res: Response): Pro
     paddleConfigured,
     paddleEnvironment: paddle.environment,
     paddleClientToken: paddleEnabled && paddleConfigured ? paddle.clientToken : '',
-    razorpayEnabled: Boolean(settings.razorpayEnabled),
-    razorpayConfigured: isRazorpayConfigured(),
     adminContactEmail: settings.adminContactEmail || '',
     localMethods,
   });
@@ -496,210 +488,6 @@ export async function verifyPaddleTransaction(
   res.json({ order, organization: updatedOrg });
 }
 
-// Org Admin: Create Razorpay Order on server (India UPI / Cards / NetBanking)
-export async function createRazorpayOrder(
-  req: AuthenticatedRequest,
-  res: Response
-): Promise<void> {
-  const { keyId, keySecret, currency } = getRazorpayCredentials();
-  if (!keyId || !keySecret) {
-    res.status(503).json({
-      error:
-        'Razorpay (India) checkout is not configured on the server yet. Use International (Paddle) or Local Transfer.',
-    });
-    return;
-  }
-
-  const settings = await getOrCreatePaymentSettings();
-  if (!settings.razorpayEnabled) {
-    res.status(403).json({ error: 'Razorpay (India) checkout is currently disabled by administrator.' });
-    return;
-  }
-
-  const tier = PACKAGE_TIERS.find((p) => p.id === req.body?.packageTier && p.priceMonthly > 0);
-  if (!tier) {
-    res.status(400).json({ error: 'Select a valid paid credit package.' });
-    return;
-  }
-
-  const org = await Organization.findById(req.authUser!.organizationId).lean();
-  if (!org) {
-    res.status(404).json({ error: 'Organization not found.' });
-    return;
-  }
-
-  const orderRef = generateOrderRef();
-  const amountMajor =
-    currency === 'INR'
-      ? Math.round(tier.priceMonthly * 85)
-      : currency === 'PKR'
-        ? tier.pricePkr
-        : tier.priceMonthly;
-  const amountMinor = Math.round(amountMajor * 100);
-
-  const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-  const rzpResponse = await fetch('https://api.razorpay.com/v1/orders', {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${authHeader}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      amount: amountMinor,
-      currency,
-      receipt: orderRef,
-      notes: {
-        organizationId: String(org._id),
-        organizationName: org.name,
-        packageTier: tier.id,
-      },
-    }),
-  });
-
-  const rzpData = (await rzpResponse.json().catch(() => ({}))) as {
-    id?: string;
-    amount?: number;
-    currency?: string;
-    error?: { description?: string };
-  };
-
-  if (!rzpResponse.ok || !rzpData.id) {
-    res.status(502).json({
-      error: rzpData?.error?.description || 'Unable to initialize Razorpay payment order.',
-    });
-    return;
-  }
-
-  await PaymentOrder.create({
-    orderRef,
-    organizationId: org._id,
-    organizationName: org.name,
-    requestedByUserId: req.authUser!.userId,
-    requestedByEmail: req.authUser!.email,
-    packageTier: tier.id,
-    creditsToGrant: tier.isUnlimited ? 0 : tier.quota,
-    grantsUnlimited: tier.isUnlimited,
-    amountUsd: tier.priceMonthly,
-    amountPkr: tier.pricePkr,
-    gateway: 'razorpay',
-    status: 'Created',
-    razorpayOrderId: rzpData.id,
-  });
-
-  res.status(201).json({
-    orderRef,
-    razorpayOrderId: rzpData.id,
-    keyId,
-    amount: rzpData.amount || amountMinor,
-    currency: rzpData.currency || currency,
-    packageTier: tier.id,
-    prefill: {
-      name: req.authUser!.fullName,
-      email: req.authUser!.email,
-    },
-  });
-}
-
-// Org Admin: Verify Razorpay HMAC-SHA256 signature & grant credits
-export async function verifyRazorpayPayment(
-  req: AuthenticatedRequest,
-  res: Response
-): Promise<void> {
-  const { keySecret } = getRazorpayCredentials();
-  if (!keySecret) {
-    res.status(503).json({ error: 'Razorpay verification secret is not configured.' });
-    return;
-  }
-
-  const rzpOrderId = sanitizePlainString(req.body?.razorpay_order_id, 120);
-  const rzpPaymentId = sanitizePlainString(req.body?.razorpay_payment_id, 120);
-  const rzpSignature = sanitizePlainString(req.body?.razorpay_signature, 200);
-
-  if (!rzpOrderId || !rzpPaymentId || !rzpSignature) {
-    res.status(400).json({ error: 'Missing Razorpay payment confirmation fields.' });
-    return;
-  }
-
-  const expectedHex = crypto
-    .createHmac('sha256', keySecret)
-    .update(`${rzpOrderId}|${rzpPaymentId}`)
-    .digest('hex');
-
-  const sigBuffer = Buffer.from(rzpSignature, 'utf8');
-  const expectedBuffer = Buffer.from(expectedHex, 'utf8');
-  if (
-    sigBuffer.length !== expectedBuffer.length ||
-    !crypto.timingSafeEqual(sigBuffer, expectedBuffer)
-  ) {
-    res.status(400).json({ error: 'Razorpay payment signature verification failed.' });
-    return;
-  }
-
-  const order = await PaymentOrder.findOneAndUpdate(
-    {
-      razorpayOrderId: rzpOrderId,
-      organizationId: req.authUser!.organizationId,
-      gateway: 'razorpay',
-      status: 'Created',
-    },
-    {
-      $set: {
-        status: 'Verified',
-        razorpayPaymentId: rzpPaymentId,
-        razorpaySignature: rzpSignature,
-        verifiedByEmail: 'Razorpay Automated Verification',
-        verifiedAt: new Date(),
-      },
-    },
-    { new: true }
-  );
-
-  if (!order) {
-    const existing = await PaymentOrder.findOne({
-      razorpayOrderId: rzpOrderId,
-      organizationId: req.authUser!.organizationId,
-    }).lean();
-    if (existing && existing.status === 'Verified') {
-      const org = await Organization.findById(req.authUser!.organizationId).lean();
-      res.json({ order: existing, organization: org });
-      return;
-    }
-    res.status(404).json({ error: 'Matching Razorpay order not found.' });
-    return;
-  }
-
-  const updatedOrg = await applyVerifiedPackageToOrganization({
-    organizationId: order.organizationId,
-    packageTier: order.packageTier,
-    creditsToGrant: order.creditsToGrant,
-    grantsUnlimited: order.grantsUnlimited,
-  });
-
-  await AuditLog.create({
-    actorUserId: req.authUser!.userId,
-    actorEmail: req.authUser!.email,
-    actorRole: req.authUser!.role,
-    organizationId: order.organizationId,
-    action: 'PAYMENT_VERIFIED_RAZORPAY',
-    targetType: 'PaymentOrder',
-    targetId: order.orderRef,
-    summary: `Verified Razorpay (India) payment (${rzpPaymentId}) for ${order.packageTier} (${order.grantsUnlimited ? 'Unlimited credits' : `+${order.creditsToGrant} credits`}).`,
-  });
-
-  if (updatedOrg) {
-    await dispatchTransactionalEmail({
-      recipientEmail: updatedOrg.contactEmail,
-      organizationId: updatedOrg._id,
-      template: 'PAYMENT_VERIFIED',
-      subject: `Credits Activated: ${order.packageTier} (${order.orderRef})`,
-      textBody: `Your Razorpay payment ${rzpPaymentId} has been verified. ${order.grantsUnlimited ? 'Enterprise Unlimited certificate issuance is now active.' : `${order.creditsToGrant} certificate credits have been added to ${updatedOrg.name}.`}`,
-      bodySummary: `Razorpay payment verified and credits activated for ${updatedOrg.name}.`,
-    });
-  }
-
-  res.json({ order, organization: updatedOrg });
-}
-
 // Org Admin: List organization's custom wallet requests (includes QR when Allowed)
 export async function listOrgWalletRequests(
   req: AuthenticatedRequest,
@@ -813,10 +601,16 @@ export async function submitLocalPayment(
   const senderAccount = sanitizePlainString(req.body?.senderAccount, 80);
   const transactionId = sanitizePlainString(req.body?.transactionId, 100);
   const receiptNotes = sanitizePlainString(req.body?.receiptNotes, 400);
-  const receiptCheck = sanitizeReceiptImageDataUrl(req.body?.receiptImageDataUrl);
-  if (!receiptCheck.valid) {
+  const receiptUpload = await storeImageInCloudinary({
+    rawImage: req.body?.receiptImageDataUrl,
+    folder: 'certishield/receipts',
+    maxBase64Length: 1_600_000,
+  });
+  if (!receiptUpload.valid) {
     res.status(400).json({
-      error: 'Receipt screenshot must be a valid PNG, JPEG, or WebP image under 1.2 MB.',
+      error:
+        receiptUpload.error ||
+        'Receipt screenshot must be a valid PNG, JPEG, or WebP image under 1.2 MB.',
     });
     return;
   }
@@ -915,7 +709,7 @@ export async function submitLocalPayment(
     senderAccount,
     transactionId,
     receiptNotes,
-    receiptImageDataUrl: receiptCheck.value,
+    receiptImageDataUrl: receiptUpload.url,
   });
 
   await AuditLog.create({
@@ -967,8 +761,7 @@ export async function getAdminPaymentSettings(_req: Request, res: Response): Pro
     paddleEnabled: settings.paddleEnabled !== false,
     paddleConfigured: isPaddleConfigured(),
     paddleEnvironment: paddle.environment,
-    razorpayEnabled: Boolean(settings.razorpayEnabled),
-    razorpayConfigured: isRazorpayConfigured(),
+    cloudinaryConfigured: isCloudinaryConfigured(),
     localMethods,
   });
 }
@@ -988,7 +781,6 @@ export async function saveAdminPaymentSettings(
   }
 
   const paddleEnabled = Boolean(req.body?.paddleEnabled ?? true);
-  const razorpayEnabled = Boolean(req.body?.razorpayEnabled ?? true);
   const rawMethods = Array.isArray(req.body?.localMethods) ? req.body.localMethods : [];
 
   const normalizedMethods: Array<{
@@ -1010,7 +802,18 @@ export async function saveAdminPaymentSettings(
     const bankName = sanitizePlainString(item?.bankName, 100);
     const instructions = sanitizePlainString(item?.instructions, 300);
     const customQrPayload = sanitizePlainString(item?.qrPayload, 1024);
-    const customQrDataUrl = sanitizeRasterQrDataUrl(item?.customQrDataUrl);
+    const qrUpload = await storeImageInCloudinary({
+      rawImage: item?.customQrDataUrl,
+      folder: 'certishield/wallet-qrs',
+      maxBase64Length: 450_000,
+    });
+    if (!qrUpload.valid) {
+      res.status(400).json({
+        error: qrUpload.error || `Uploaded QR image for ${provider || 'wallet'} is invalid.`,
+      });
+      return;
+    }
+    const customQrDataUrl = qrUpload.url;
     const isActive = item?.isActive !== false;
 
     if (!provider || provider.length < 2) {
@@ -1054,7 +857,6 @@ export async function saveAdminPaymentSettings(
   const settings = await getOrCreatePaymentSettings();
   settings.adminContactEmail = rawEmail.toLowerCase();
   settings.paddleEnabled = paddleEnabled;
-  settings.razorpayEnabled = razorpayEnabled;
   settings.localMethods = normalizedMethods;
   await settings.save();
 
@@ -1065,18 +867,16 @@ export async function saveAdminPaymentSettings(
     action: 'PAYMENT_SETTINGS_UPDATED',
     targetType: 'PaymentSettings',
     targetId: 'default',
-    summary: `Updated payment configuration (${normalizedMethods.length} local channel(s), Paddle ${paddleEnabled ? 'enabled' : 'disabled'}, Razorpay India ${razorpayEnabled ? 'enabled' : 'disabled'}).`,
+    summary: `Updated payment configuration (${normalizedMethods.length} local channel(s), Paddle ${paddleEnabled ? 'enabled' : 'disabled'}).`,
   });
 
   const localMethodsWithQr = await serializeMethodsWithQr(normalizedMethods, false);
-  const paddle = getPaddleCredentials();
   res.json({
     adminContactEmail: settings.adminContactEmail,
     paddleEnabled: settings.paddleEnabled,
     paddleConfigured: isPaddleConfigured(),
-    paddleEnvironment: paddle.environment,
-    razorpayEnabled: settings.razorpayEnabled,
-    razorpayConfigured: isRazorpayConfigured(),
+    paddleEnvironment: getPaddleCredentials().environment,
+    cloudinaryConfigured: isCloudinaryConfigured(),
     localMethods: localMethodsWithQr,
   });
 }
@@ -1168,7 +968,16 @@ export async function respondToWalletRequest(
   const bankName = sanitizePlainString(req.body?.bankName, 100);
   const instructions = sanitizePlainString(req.body?.instructions, 300);
   const customQrPayload = sanitizePlainString(req.body?.qrPayload, 1024);
-  const customQrDataUrl = sanitizeRasterQrDataUrl(req.body?.customQrDataUrl);
+  const walletQrUpload = await storeImageInCloudinary({
+    rawImage: req.body?.customQrDataUrl,
+    folder: 'certishield/wallet-qrs',
+    maxBase64Length: 450_000,
+  });
+  if (!walletQrUpload.valid) {
+    res.status(400).json({ error: walletQrUpload.error || 'Uploaded wallet QR image is invalid.' });
+    return;
+  }
+  const customQrDataUrl = walletQrUpload.url;
   const adminNote = sanitizePlainString(req.body?.adminNote, 300);
   const publishPublicly = Boolean(req.body?.publishPublicly);
 
@@ -1453,88 +1262,3 @@ export async function handlePaddleWebhook(req: Request, res: Response): Promise<
   res.json({ received: true });
 }
 
-// Public Webhook: Razorpay Server-to-Server Event
-export async function handleRazorpayWebhook(req: Request, res: Response): Promise<void> {
-  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim() || '';
-  if (!webhookSecret) {
-    res.status(503).json({ error: 'Razorpay webhook secret is not configured.' });
-    return;
-  }
-
-  const signature = req.headers['x-razorpay-signature'];
-  if (typeof signature !== 'string' || !signature.trim()) {
-    res.status(400).json({ error: 'Missing x-razorpay-signature header.' });
-    return;
-  }
-
-  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
-  const rawPayload = rawBody ? rawBody.toString('utf8') : JSON.stringify(req.body || {});
-  const expectedHex = crypto
-    .createHmac('sha256', webhookSecret)
-    .update(rawPayload)
-    .digest('hex');
-
-  const sigBuf = Buffer.from(signature.trim(), 'utf8');
-  const expBuf = Buffer.from(expectedHex, 'utf8');
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    res.status(401).json({ error: 'Invalid Razorpay webhook signature.' });
-    return;
-  }
-
-  const eventName = sanitizePlainString(req.body?.event, 80);
-  const paymentEntity = req.body?.payload?.payment?.entity;
-  const orderEntity = req.body?.payload?.order?.entity;
-  const rzpOrderId = sanitizePlainString(paymentEntity?.order_id || orderEntity?.id, 120);
-  const rzpPaymentId = sanitizePlainString(paymentEntity?.id, 120);
-
-  if ((eventName === 'payment.captured' || eventName === 'order.paid') && rzpOrderId) {
-    const order = await PaymentOrder.findOneAndUpdate(
-      {
-        razorpayOrderId: rzpOrderId,
-        gateway: 'razorpay',
-        status: 'Created',
-      },
-      {
-        $set: {
-          status: 'Verified',
-          razorpayPaymentId: rzpPaymentId,
-          verifiedByEmail: 'Razorpay Webhook',
-          verifiedAt: new Date(),
-        },
-      },
-      { new: true }
-    );
-
-    if (order) {
-      const updatedOrg = await applyVerifiedPackageToOrganization({
-        organizationId: order.organizationId,
-        packageTier: order.packageTier,
-        creditsToGrant: order.creditsToGrant,
-        grantsUnlimited: order.grantsUnlimited,
-      });
-
-      await AuditLog.create({
-        actorEmail: 'razorpay-webhook@certishield',
-        actorRole: 'Webhook',
-        organizationId: order.organizationId,
-        action: 'PAYMENT_VERIFIED_RAZORPAY_WEBHOOK',
-        targetType: 'PaymentOrder',
-        targetId: order.orderRef,
-        summary: `Webhook verified Razorpay order (${rzpOrderId}) for ${order.packageTier}.`,
-      });
-
-      if (updatedOrg) {
-        await dispatchTransactionalEmail({
-          recipientEmail: updatedOrg.contactEmail,
-          organizationId: updatedOrg._id,
-          template: 'PAYMENT_VERIFIED',
-          subject: `Credits Activated: ${order.packageTier} (${order.orderRef})`,
-          textBody: `Your Razorpay payment for order ${rzpOrderId} has been verified. ${order.grantsUnlimited ? 'Enterprise Unlimited certificate issuance is now active.' : `${order.creditsToGrant} certificate credits have been added to ${updatedOrg.name}.`}`,
-          bodySummary: `Razorpay webhook activated credits for ${updatedOrg.name}.`,
-        });
-      }
-    }
-  }
-
-  res.json({ received: true });
-}

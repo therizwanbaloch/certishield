@@ -4,12 +4,17 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'reac
 import { decodeQrFromImageFile } from '../lib/qrDecode';
 
 interface QrScannerModalProps {
+  initialMode?: 'camera' | 'upload';
   onDetected: (rawValue: string) => void;
   onClose: () => void;
 }
 
-export function QrScannerModal({ onDetected, onClose }: QrScannerModalProps) {
-  const [mode, setMode] = useState<'camera' | 'upload'>('camera');
+export function QrScannerModal({
+  initialMode = 'camera',
+  onDetected,
+  onClose,
+}: QrScannerModalProps) {
+  const [mode, setMode] = useState<'camera' | 'upload'>(initialMode);
   const [cameraStatus, setCameraStatus] = useState<'starting' | 'active' | 'error'>('starting');
   const [errorMsg, setErrorMsg] = useState('');
   const [decodingFile, setDecodingFile] = useState(false);

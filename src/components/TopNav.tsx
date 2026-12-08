@@ -34,7 +34,8 @@ export function TopNav({ activeTab, onNavigate, user, onSignOut }: TopNavProps) 
         <button
           type="button"
           onClick={() => handleNav('verify')}
-          className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+          aria-label="CertiShield homepage"
+          className="cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
         >
           <BrandLogo />
         </button>
@@ -76,7 +77,7 @@ export function TopNav({ activeTab, onNavigate, user, onSignOut }: TopNavProps) 
               onClick={() => handleNav('auth')}
               className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
             >
-              Issuer Sign In
+              Sign In
             </button>
           )}
         </div>
