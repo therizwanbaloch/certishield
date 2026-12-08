@@ -4,6 +4,7 @@ import {
   Copy,
   CreditCard,
   Globe,
+  ImageUp,
   Mail,
   MessageSquarePlus,
   QrCode,
@@ -11,7 +12,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { apiRequest } from '../lib/api';
 import type {
   Organization,
@@ -158,6 +159,8 @@ export function CheckoutModal({
   const [senderAccount, setSenderAccount] = useState('');
   const [transactionId, setTransactionId] = useState('');
   const [receiptNotes, setReceiptNotes] = useState('');
+  const [receiptImageDataUrl, setReceiptImageDataUrl] = useState('');
+  const [receiptFileName, setReceiptFileName] = useState('');
 
   // Custom unlisted wallet request fields
   const [showWalletReqForm, setShowWalletReqForm] = useState(false);
@@ -428,6 +431,7 @@ export function CheckoutModal({
             senderAccount,
             transactionId,
             receiptNotes,
+            receiptImageDataUrl,
           },
         }
       );
@@ -438,6 +442,37 @@ export function CheckoutModal({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleReceiptFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg('');
+
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setErrorMsg('Receipt screenshot must be a PNG, JPEG, or WebP image.');
+      e.target.value = '';
+      return;
+    }
+
+    if (file.size > 1.2 * 1024 * 1024) {
+      setErrorMsg('Receipt screenshot must be 1.2 MB or smaller.');
+      e.target.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setReceiptImageDataUrl(reader.result);
+        setReceiptFileName(file.name);
+      }
+    };
+    reader.onerror = () => {
+      setErrorMsg('Unable to read the selected screenshot file.');
+    };
+    reader.readAsDataURL(file);
   };
 
   // 4. Request Unlisted Wallet Permission from Admin
@@ -966,6 +1001,61 @@ export function CheckoutModal({
                             placeholder="Date/time of transfer or additional remarks"
                             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
                           />
+                        </div>
+
+                        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p className="text-[11px] font-semibold text-slate-800">
+                                Transfer Receipt Screenshot (Optional)
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                PNG, JPEG, or WebP up to 1.2 MB to speed up admin verification.
+                              </p>
+                            </div>
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap">
+                              <ImageUp className="h-3.5 w-3.5 text-blue-700" />
+                              <span>
+                                {receiptImageDataUrl ? 'Change Screenshot' : 'Attach Screenshot'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                onChange={handleReceiptFileChange}
+                                className="sr-only"
+                              />
+                            </label>
+                          </div>
+
+                          {receiptImageDataUrl && (
+                            <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <img
+                                  src={receiptImageDataUrl}
+                                  alt="Transfer receipt preview"
+                                  className="h-12 w-12 rounded-md border border-slate-200 object-cover shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-medium text-slate-900">
+                                    {receiptFileName || 'Transfer receipt'}
+                                  </p>
+                                  <p className="text-[11px] text-emerald-700 font-medium">
+                                    Ready to attach with submission
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReceiptImageDataUrl('');
+                                  setReceiptFileName('');
+                                }}
+                                className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 shrink-0"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

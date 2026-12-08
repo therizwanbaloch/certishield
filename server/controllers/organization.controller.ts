@@ -3,7 +3,6 @@ import bcrypt from 'bcryptjs';
 import type { Response } from 'express';
 import {
   getPackageTier,
-  PACKAGE_TIERS,
   sanitizePlainString,
   validateEmailStrict,
 } from '../config/packages.ts';
@@ -124,32 +123,6 @@ export async function updateOrgProfile(req: AuthenticatedRequest, res: Response)
   });
 
   res.json({ organization: org });
-}
-
-export async function changeOrgSubscription(req: AuthenticatedRequest, res: Response): Promise<void> {
-  const org = await Organization.findById(req.authUser!.organizationId);
-  if (!org) {
-    res.status(404).json({ error: 'Organization not found.' });
-    return;
-  }
-
-  const requestedTier = PACKAGE_TIERS.find((p) => p.id === req.body?.packageTier);
-  if (!requestedTier) {
-    res.status(400).json({ error: 'Select a valid CertiShield package tier.' });
-    return;
-  }
-
-  if (requestedTier.priceMonthly > 0) {
-    res.status(402).json({
-      error: `${requestedTier.name} requires completed payment verification via Razorpay or Local Transfer (Easypaisa / JazzCash / Bank) before credits are activated.`,
-      code: 'PAYMENT_REQUIRED',
-    });
-    return;
-  }
-
-  res.status(400).json({
-    error: 'Starter 20 is a one-time free trial allocation. Select a renewable credit package to add more certificate credits.',
-  });
 }
 
 export async function rotatePartnerApiKey(req: AuthenticatedRequest, res: Response): Promise<void> {

@@ -9,3 +9,4 @@ export { NotificationLog } from './NotificationLog.model.ts';
 export { PaymentSettings } from './PaymentSettings.model.ts';
 export { PaymentOrder } from './PaymentOrder.model.ts';
 export { WalletRequest } from './WalletRequest.model.ts';
+export { SecurityLockout } from './SecurityLockout.model.ts';

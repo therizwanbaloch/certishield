@@ -10,13 +10,13 @@ import {
   Organization,
   OtpVerification,
   PaymentOrder,
+  SecurityLockout,
   User,
   VerificationEvent,
   WalletRequest,
 } from '../models/index.ts';
+import { generateNumericOtp, hashOtpCode } from '../services/crypto.service.ts';
 import { dispatchTransactionalEmail } from '../services/email.service.ts';
-
-const resetFailures = new Map<string, { count: number; lockedUntil: number }>();
 
 export async function getAdminOverview(_req: Request, res: Response): Promise<void> {
   const [orgs, totalCerts, revokedCerts, verifications, openDisputes] = await Promise.all([
@@ -175,6 +175,158 @@ export async function listAdminNotifications(_req: Request, res: Response): Prom
   res.json({ notifications });
 }
 
+export async function deleteOrganization(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const org = await Organization.findById(req.params.id).lean();
+  if (!org) {
+    res.status(404).json({ error: 'Organization not found.' });
+    return;
+  }
+
+  const [certsRes, verifRes, disputesRes, paymentsRes, walletRes, notifRes, usersRes] =
+    await Promise.all([
+      Certificate.deleteMany({ organizationId: org._id }),
+      VerificationEvent.deleteMany({ organizationId: org._id }),
+      DisputeReport.deleteMany({ organizationId: org._id }),
+      PaymentOrder.deleteMany({ organizationId: org._id }),
+      WalletRequest.deleteMany({ organizationId: org._id }),
+      NotificationLog.deleteMany({ organizationId: org._id }),
+      User.deleteMany({ organizationId: org._id, role: { $ne: 'System Administrator' } }),
+    ]);
+
+  await Organization.deleteOne({ _id: org._id });
+
+  const deletedCounts = {
+    certificates: certsRes.deletedCount || 0,
+    verifications: verifRes.deletedCount || 0,
+    disputes: disputesRes.deletedCount || 0,
+    paymentOrders: paymentsRes.deletedCount || 0,
+    walletRequests: walletRes.deletedCount || 0,
+    notifications: notifRes.deletedCount || 0,
+    users: usersRes.deletedCount || 0,
+  };
+
+  await AuditLog.create({
+    actorUserId: req.authUser!.userId,
+    actorEmail: req.authUser!.email,
+    actorRole: req.authUser!.role,
+    action: 'ORG_DELETED',
+    targetType: 'Organization',
+    targetId: String(org._id),
+    summary: `Permanently deleted organization ${org.name} (${org.domain}) and all associated records.`,
+    after: deletedCounts,
+  });
+
+  res.json({
+    message: `Organization ${org.name} and all associated records were deleted.`,
+    deletedOrganizationId: String(org._id),
+    deletedCounts,
+  });
+}
+
+export async function exportSystemBackup(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const [
+    organizations,
+    users,
+    certificates,
+    paymentOrders,
+    walletRequests,
+    disputes,
+    auditLogs,
+    notifications,
+  ] = await Promise.all([
+    Organization.find().lean(),
+    User.find().select('-passwordHash').lean(),
+    Certificate.find().lean(),
+    PaymentOrder.find().lean(),
+    WalletRequest.find().lean(),
+    DisputeReport.find().lean(),
+    AuditLog.find().sort({ createdAt: -1 }).limit(1000).lean(),
+    NotificationLog.find().sort({ createdAt: -1 }).limit(500).lean(),
+  ]);
+
+  await AuditLog.create({
+    actorUserId: req.authUser!.userId,
+    actorEmail: req.authUser!.email,
+    actorRole: req.authUser!.role,
+    action: 'SYSTEM_BACKUP_EXPORTED',
+    targetType: 'System',
+    targetId: 'database',
+    summary: `Exported full JSON platform backup (${organizations.length} orgs, ${certificates.length} certificates).`,
+  });
+
+  res.json({
+    exportedAt: new Date().toISOString(),
+    exportedBy: req.authUser!.email,
+    counts: {
+      organizations: organizations.length,
+      users: users.length,
+      certificates: certificates.length,
+      paymentOrders: paymentOrders.length,
+      walletRequests: walletRequests.length,
+      disputes: disputes.length,
+    },
+    data: {
+      organizations,
+      users,
+      certificates,
+      paymentOrders,
+      walletRequests,
+      disputes,
+      auditLogs,
+      notifications,
+    },
+  });
+}
+
+export async function requestSystemResetOtp(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const adminId = req.authUser?.userId;
+  if (!adminId || req.authUser?.role !== 'System Administrator') {
+    res.status(403).json({ error: 'Only the top-level System Administrator can authorize a reset.' });
+    return;
+  }
+
+  const adminUser = await User.findById(adminId).lean();
+  if (!adminUser || !adminUser.isActive || adminUser.role !== 'System Administrator') {
+    res.status(403).json({ error: 'Active System Administrator account is required.' });
+    return;
+  }
+
+  const otpCode = generateNumericOtp();
+  await OtpVerification.deleteMany({ email: adminUser.email, purpose: 'system_reset' });
+  await OtpVerification.create({
+    email: adminUser.email,
+    purpose: 'system_reset',
+    codeHash: hashOtpCode(otpCode),
+    attempts: 0,
+    verified: false,
+    expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+  });
+
+  const dispatchResult = await dispatchTransactionalEmail({
+    recipientEmail: adminUser.email,
+    template: 'SYSTEM_RESET_OTP',
+    subject: `CertiShield Security Reset Code: ${otpCode}`,
+    textBody:
+      `Your 6-digit security verification code for full platform data reset is: ${otpCode}\n\n` +
+      `This code expires in 10 minutes. If you did not request a full reset, secure your administrator account immediately.`,
+    bodySummary: `Dispatched 6-digit security reset verification code to ${adminUser.email}.`,
+  });
+
+  res.json({
+    message: `A 6-digit security code has been sent to ${adminUser.email}.`,
+    deliveryMode: dispatchResult.status,
+  });
+}
+
 export async function resetSystemData(req: AuthenticatedRequest, res: Response): Promise<void> {
   const adminId = req.authUser?.userId;
   if (!adminId || req.authUser?.role !== 'System Administrator') {
@@ -182,11 +334,22 @@ export async function resetSystemData(req: AuthenticatedRequest, res: Response):
     return;
   }
 
-  const failureEntry = resetFailures.get(adminId);
-  if (failureEntry && failureEntry.lockedUntil > Date.now()) {
-    const minutesLeft = Math.ceil((failureEntry.lockedUntil - Date.now()) / 60000);
+  const lockoutKey = `reset:${adminId}`;
+  const failureEntry = await SecurityLockout.findOne({ key: lockoutKey }).lean();
+  if (failureEntry?.lockedUntil && new Date(failureEntry.lockedUntil).getTime() > Date.now()) {
+    const minutesLeft = Math.ceil(
+      (new Date(failureEntry.lockedUntil).getTime() - Date.now()) / 60000
+    );
     res.status(429).json({
       error: `Too many invalid verification attempts. Try again in ${minutesLeft} minute(s).`,
+    });
+    return;
+  }
+
+  const otpCode = sanitizePlainString(req.body?.otpCode, 12);
+  if (!/^\d{6}$/.test(otpCode)) {
+    res.status(400).json({
+      error: 'Request and enter the 6-digit email verification code first.',
     });
     return;
   }
@@ -210,14 +373,46 @@ export async function resetSystemData(req: AuthenticatedRequest, res: Response):
     return;
   }
 
+  const otpRecord = await OtpVerification.findOne({
+    email: adminUser.email,
+    purpose: 'system_reset',
+  });
+  if (!otpRecord || otpRecord.expiresAt.getTime() < Date.now()) {
+    res.status(400).json({
+      error: 'Email verification code has expired or was not requested. Request a new code.',
+    });
+    return;
+  }
+  if (otpRecord.attempts >= 5) {
+    res.status(429).json({ error: 'Too many invalid OTP attempts. Request a new security code.' });
+    return;
+  }
+  if (otpRecord.codeHash !== hashOtpCode(otpCode)) {
+    otpRecord.attempts += 1;
+    await otpRecord.save();
+    res.status(403).json({ error: 'Incorrect 6-digit email verification code.' });
+    return;
+  }
+
   // Verify the submitted secret against the admin's stored bcrypt password hash
   const candidateOriginalPassword = Array.from(rawInput).reverse().join('');
   const passwordMatches = await bcrypt.compare(candidateOriginalPassword, adminUser.passwordHash);
 
   if (!passwordMatches) {
-    const currentCount = (failureEntry?.count || 0) + 1;
-    const lockedUntil = currentCount >= 5 ? Date.now() + 10 * 60 * 1000 : 0;
-    resetFailures.set(adminId, { count: currentCount, lockedUntil });
+    const nextCount = (failureEntry?.count || 0) + 1;
+    const lockUntilDate = nextCount >= 5 ? new Date(Date.now() + 10 * 60 * 1000) : null;
+    await SecurityLockout.findOneAndUpdate(
+      { key: lockoutKey },
+      {
+        $set: {
+          scope: 'system_reset',
+          count: nextCount,
+          lockedUntil: lockUntilDate,
+          expiresAt: new Date(Date.now() + 20 * 60 * 1000),
+        },
+      },
+      { upsert: true, new: true }
+    );
 
     await AuditLog.create({
       actorUserId: adminUser._id,
@@ -235,7 +430,7 @@ export async function resetSystemData(req: AuthenticatedRequest, res: Response):
     return;
   }
 
-  resetFailures.delete(adminId);
+  await SecurityLockout.deleteOne({ key: lockoutKey });
 
   const [
     certsRes,

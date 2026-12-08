@@ -61,6 +61,26 @@ function generateOrderRef(): string {
   return `ORD-${year}-${suffix}`;
 }
 
+function sanitizeReceiptImageDataUrl(raw: unknown): { valid: boolean; value: string } {
+  if (raw === undefined || raw === null || raw === '') {
+    return { valid: true, value: '' };
+  }
+  if (typeof raw !== 'string') {
+    return { valid: false, value: '' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, value: '' };
+  }
+  if (trimmed.length > 1_600_000) {
+    return { valid: false, value: '' };
+  }
+  if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return { valid: false, value: '' };
+  }
+  return { valid: true, value: trimmed };
+}
+
 async function getOrCreatePaymentSettings() {
   let settings = await PaymentSettings.findOne({ key: 'default' });
   if (!settings) {
@@ -793,6 +813,13 @@ export async function submitLocalPayment(
   const senderAccount = sanitizePlainString(req.body?.senderAccount, 80);
   const transactionId = sanitizePlainString(req.body?.transactionId, 100);
   const receiptNotes = sanitizePlainString(req.body?.receiptNotes, 400);
+  const receiptCheck = sanitizeReceiptImageDataUrl(req.body?.receiptImageDataUrl);
+  if (!receiptCheck.valid) {
+    res.status(400).json({
+      error: 'Receipt screenshot must be a valid PNG, JPEG, or WebP image under 1.2 MB.',
+    });
+    return;
+  }
 
   if (!senderName || senderName.length < 2) {
     res.status(400).json({ error: 'Enter the sender account title / name.' });
@@ -888,6 +915,7 @@ export async function submitLocalPayment(
     senderAccount,
     transactionId,
     receiptNotes,
+    receiptImageDataUrl: receiptCheck.value,
   });
 
   await AuditLog.create({
@@ -1325,4 +1353,188 @@ export async function verifyOrRejectLocalPayment(
   }
 
   res.json({ order, organization: updatedOrg });
+}
+
+// Public Webhook: Paddle Server-to-Server Event (Billing notifications)
+export async function handlePaddleWebhook(req: Request, res: Response): Promise<void> {
+  const webhookSecret = process.env.PADDLE_WEBHOOK_SECRET?.trim() || '';
+  if (!webhookSecret) {
+    res.status(503).json({ error: 'Paddle webhook secret is not configured.' });
+    return;
+  }
+
+  const signatureHeader = req.headers['paddle-signature'];
+  if (typeof signatureHeader !== 'string' || !signatureHeader.trim()) {
+    res.status(400).json({ error: 'Missing Paddle-Signature header.' });
+    return;
+  }
+
+  const parts = Object.fromEntries(
+    signatureHeader.split(';').map((part) => {
+      const idx = part.indexOf('=');
+      return idx > 0 ? [part.slice(0, idx).trim(), part.slice(idx + 1).trim()] : ['', ''];
+    })
+  );
+  const ts = parts.ts;
+  const h1 = parts.h1;
+  if (!ts || !h1) {
+    res.status(400).json({ error: 'Invalid Paddle-Signature format.' });
+    return;
+  }
+
+  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+  const rawPayload = rawBody ? rawBody.toString('utf8') : JSON.stringify(req.body || {});
+  const expectedHex = crypto
+    .createHmac('sha256', webhookSecret)
+    .update(`${ts}:${rawPayload}`)
+    .digest('hex');
+
+  const sigBuf = Buffer.from(h1, 'utf8');
+  const expBuf = Buffer.from(expectedHex, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    res.status(401).json({ error: 'Invalid Paddle webhook signature.' });
+    return;
+  }
+
+  const eventType = sanitizePlainString(req.body?.event_type, 80);
+  const transactionId = sanitizePlainString(req.body?.data?.id, 120);
+
+  if (
+    (eventType === 'transaction.completed' || eventType === 'transaction.paid') &&
+    transactionId
+  ) {
+    const order = await PaymentOrder.findOneAndUpdate(
+      {
+        paddleTransactionId: transactionId,
+        gateway: 'paddle',
+        status: 'Created',
+      },
+      {
+        $set: {
+          status: 'Verified',
+          verifiedByEmail: 'Paddle Webhook',
+          verifiedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (order) {
+      const updatedOrg = await applyVerifiedPackageToOrganization({
+        organizationId: order.organizationId,
+        packageTier: order.packageTier,
+        creditsToGrant: order.creditsToGrant,
+        grantsUnlimited: order.grantsUnlimited,
+      });
+
+      await AuditLog.create({
+        actorEmail: 'paddle-webhook@certishield',
+        actorRole: 'Webhook',
+        organizationId: order.organizationId,
+        action: 'PAYMENT_VERIFIED_PADDLE_WEBHOOK',
+        targetType: 'PaymentOrder',
+        targetId: order.orderRef,
+        summary: `Webhook verified Paddle payment (${transactionId}) for ${order.packageTier}.`,
+      });
+
+      if (updatedOrg) {
+        await dispatchTransactionalEmail({
+          recipientEmail: updatedOrg.contactEmail,
+          organizationId: updatedOrg._id,
+          template: 'PAYMENT_VERIFIED',
+          subject: `Credits Activated: ${order.packageTier} (${order.orderRef})`,
+          textBody: `Your international payment via Paddle (${transactionId}) has been verified. ${order.grantsUnlimited ? 'Enterprise Unlimited certificate issuance is now active.' : `${order.creditsToGrant} certificate credits have been added to ${updatedOrg.name}.`}`,
+          bodySummary: `Paddle webhook activated credits for ${updatedOrg.name}.`,
+        });
+      }
+    }
+  }
+
+  res.json({ received: true });
+}
+
+// Public Webhook: Razorpay Server-to-Server Event
+export async function handleRazorpayWebhook(req: Request, res: Response): Promise<void> {
+  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim() || '';
+  if (!webhookSecret) {
+    res.status(503).json({ error: 'Razorpay webhook secret is not configured.' });
+    return;
+  }
+
+  const signature = req.headers['x-razorpay-signature'];
+  if (typeof signature !== 'string' || !signature.trim()) {
+    res.status(400).json({ error: 'Missing x-razorpay-signature header.' });
+    return;
+  }
+
+  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+  const rawPayload = rawBody ? rawBody.toString('utf8') : JSON.stringify(req.body || {});
+  const expectedHex = crypto
+    .createHmac('sha256', webhookSecret)
+    .update(rawPayload)
+    .digest('hex');
+
+  const sigBuf = Buffer.from(signature.trim(), 'utf8');
+  const expBuf = Buffer.from(expectedHex, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    res.status(401).json({ error: 'Invalid Razorpay webhook signature.' });
+    return;
+  }
+
+  const eventName = sanitizePlainString(req.body?.event, 80);
+  const paymentEntity = req.body?.payload?.payment?.entity;
+  const orderEntity = req.body?.payload?.order?.entity;
+  const rzpOrderId = sanitizePlainString(paymentEntity?.order_id || orderEntity?.id, 120);
+  const rzpPaymentId = sanitizePlainString(paymentEntity?.id, 120);
+
+  if ((eventName === 'payment.captured' || eventName === 'order.paid') && rzpOrderId) {
+    const order = await PaymentOrder.findOneAndUpdate(
+      {
+        razorpayOrderId: rzpOrderId,
+        gateway: 'razorpay',
+        status: 'Created',
+      },
+      {
+        $set: {
+          status: 'Verified',
+          razorpayPaymentId: rzpPaymentId,
+          verifiedByEmail: 'Razorpay Webhook',
+          verifiedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (order) {
+      const updatedOrg = await applyVerifiedPackageToOrganization({
+        organizationId: order.organizationId,
+        packageTier: order.packageTier,
+        creditsToGrant: order.creditsToGrant,
+        grantsUnlimited: order.grantsUnlimited,
+      });
+
+      await AuditLog.create({
+        actorEmail: 'razorpay-webhook@certishield',
+        actorRole: 'Webhook',
+        organizationId: order.organizationId,
+        action: 'PAYMENT_VERIFIED_RAZORPAY_WEBHOOK',
+        targetType: 'PaymentOrder',
+        targetId: order.orderRef,
+        summary: `Webhook verified Razorpay order (${rzpOrderId}) for ${order.packageTier}.`,
+      });
+
+      if (updatedOrg) {
+        await dispatchTransactionalEmail({
+          recipientEmail: updatedOrg.contactEmail,
+          organizationId: updatedOrg._id,
+          template: 'PAYMENT_VERIFIED',
+          subject: `Credits Activated: ${order.packageTier} (${order.orderRef})`,
+          textBody: `Your Razorpay payment for order ${rzpOrderId} has been verified. ${order.grantsUnlimited ? 'Enterprise Unlimited certificate issuance is now active.' : `${order.creditsToGrant} certificate credits have been added to ${updatedOrg.name}.`}`,
+          bodySummary: `Razorpay webhook activated credits for ${updatedOrg.name}.`,
+        });
+      }
+    }
+  }
+
+  res.json({ received: true });
 }

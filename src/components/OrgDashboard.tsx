@@ -1754,7 +1754,7 @@ export function OrgDashboard({
                 </button>
               </form>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
                 <div className="flex items-center gap-2">
                   <Key className="h-4 w-4 text-blue-700" />
                   <h3 className="text-sm font-bold text-slate-950">Partner LMS / REST API Key</h3>
@@ -1775,6 +1775,18 @@ export function OrgDashboard({
                 >
                   Generate / Rotate API Key
                 </button>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
+                  <p className="font-semibold text-slate-900">
+                    REST API Endpoints (Header: <code className="font-mono">X-API-Key: cs_live_...</code>)
+                  </p>
+                  <div className="space-y-1 font-mono text-[11px] text-slate-700">
+                    <p>POST /api/partner/certificates - Issue certificate &amp; get QR data URL</p>
+                    <p>GET /api/partner/certificates - List organization certificates</p>
+                    <p>GET /api/partner/certificates/:id - Fetch single credential &amp; QR</p>
+                    <p>POST /api/partner/certificates/:id/revoke - Revoke a credential</p>
+                  </div>
+                </div>
               </div>
             </div>
           )}

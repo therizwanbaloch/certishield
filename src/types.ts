@@ -144,6 +144,7 @@ export interface PaymentOrder {
   senderAccount?: string;
   transactionId?: string;
   receiptNotes?: string;
+  receiptImageDataUrl?: string;
   adminNote?: string;
   verifiedByEmail?: string;
   verifiedAt?: string | null;

@@ -7,7 +7,6 @@ import {
   revokeCertificate,
 } from '../controllers/certificate.controller.ts';
 import {
-  changeOrgSubscription,
   createOrgOperator,
   getOrgOverview,
   listOrgDisputes,
@@ -77,11 +76,6 @@ export function createOrganizationRoutes() {
     '/profile',
     requireRole('Organization Administrator'),
     safeHandler(updateOrgProfile)
-  );
-  router.post(
-    '/subscription',
-    requireRole('Organization Administrator'),
-    safeHandler(changeOrgSubscription)
   );
   router.get(
     '/payments',

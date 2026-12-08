@@ -161,8 +161,7 @@ export async function requireAuth(
     } else {
       token =
         parseCookieValue(req.headers.cookie, ORG_COOKIE_NAME) ||
-        parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME) ||
-        parseCookieValue(req.headers.cookie, LEGACY_COOKIE_NAME);
+        parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME);
     }
 
     if (!token) {

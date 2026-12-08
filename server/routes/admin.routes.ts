@@ -1,10 +1,13 @@
 import express from 'express';
 import {
+  deleteOrganization,
+  exportSystemBackup,
   getAdminOverview,
   listAdminDisputes,
   listAdminNotifications,
   listAdminOrganizations,
   listAuditLogs,
+  requestSystemResetOtp,
   resetSystemData,
   updateAdminDispute,
   updateOrganizationStatus,
@@ -17,7 +20,13 @@ import {
   saveAdminPaymentSettings,
   verifyOrRejectLocalPayment,
 } from '../controllers/payment.controller.ts';
-import { authRateLimiter, requireAuth, requireRole, safeHandler } from '../middlewares/index.ts';
+import {
+  authRateLimiter,
+  otpRateLimiter,
+  requireAuth,
+  requireRole,
+  safeHandler,
+} from '../middlewares/index.ts';
 
 export function createAdminRoutes() {
   const router = express.Router();
@@ -27,6 +36,7 @@ export function createAdminRoutes() {
   router.get('/overview', safeHandler(getAdminOverview));
   router.get('/organizations', safeHandler(listAdminOrganizations));
   router.patch('/organizations/:id/status', safeHandler(updateOrganizationStatus));
+  router.delete('/organizations/:id', safeHandler(deleteOrganization));
   router.get('/audit-logs', safeHandler(listAuditLogs));
   router.get('/disputes', safeHandler(listAdminDisputes));
   router.patch('/disputes/:id', safeHandler(updateAdminDispute));
@@ -37,6 +47,8 @@ export function createAdminRoutes() {
   router.patch('/payments/:id/verify', safeHandler(verifyOrRejectLocalPayment));
   router.get('/wallet-requests', safeHandler(listAdminWalletRequests));
   router.patch('/wallet-requests/:id/respond', safeHandler(respondToWalletRequest));
+  router.get('/system-backup', safeHandler(exportSystemBackup));
+  router.post('/system-reset/request-otp', otpRateLimiter, safeHandler(requestSystemResetOtp));
   router.post('/system-reset', authRateLimiter, safeHandler(resetSystemData));
 
   return router;

@@ -37,6 +37,7 @@ const PaymentOrderSchema = new Schema(
     senderAccount: { type: String, default: '', trim: true },
     transactionId: { type: String, default: '', trim: true, index: true },
     receiptNotes: { type: String, default: '', trim: true },
+    receiptImageDataUrl: { type: String, default: '' },
     adminNote: { type: String, default: '', trim: true },
     verifiedByEmail: { type: String, default: '' },
     verifiedAt: { type: Date, default: null },

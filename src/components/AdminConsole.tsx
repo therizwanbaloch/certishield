@@ -3,6 +3,7 @@ import {
   Building2,
   CheckCircle2,
   CreditCard,
+  Download,
   Eye,
   EyeOff,
   FileSearch,
@@ -81,13 +82,16 @@ export function AdminConsole({ user }: AdminConsoleProps) {
   const [disputes, setDisputes] = useState<DisputeReport[]>([]);
   const [notifications, setNotifications] = useState<NotificationLogEntry[]>([]);
 
-  // Org Rejection / Suspension modal
+  // Org Rejection / Suspension / Single-Delete modals
   const [statusModalOrg, setStatusModalOrg] = useState<{
     org: Organization;
     targetStatus: 'Rejected' | 'Suspended';
   } | null>(null);
   const [statusReason, setStatusReason] = useState('');
   const [statusErr, setStatusErr] = useState('');
+  const [deleteModalOrg, setDeleteModalOrg] = useState<Organization | null>(null);
+  const [deletingOrg, setDeletingOrg] = useState(false);
+  const [deleteOrgErr, setDeleteOrgErr] = useState('');
 
   // Payments Queue state
   const [paymentOrders, setPaymentOrders] = useState<PaymentOrder[]>([]);
@@ -96,6 +100,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
   const [rejectModalOrder, setRejectModalOrder] = useState<PaymentOrder | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [paymentErr, setPaymentErr] = useState('');
+  const [receiptPreviewOrder, setReceiptPreviewOrder] = useState<PaymentOrder | null>(null);
 
   // Custom Wallet Requests state
   const [walletRequests, setWalletRequests] = useState<WalletRequest[]>([]);
@@ -133,6 +138,10 @@ export function AdminConsole({ user }: AdminConsoleProps) {
   // Full System Reset Security Verification state
   const [reversedPassword, setReversedPassword] = useState('');
   const [showReversedPassword, setShowReversedPassword] = useState(false);
+  const [resetOtpCode, setResetOtpCode] = useState('');
+  const [sendingResetOtp, setSendingResetOtp] = useState(false);
+  const [resetOtpMsg, setResetOtpMsg] = useState('');
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [resettingSystem, setResettingSystem] = useState(false);
   const [resetErr, setResetErr] = useState('');
   const [resetResult, setResetResult] = useState<{
@@ -249,6 +258,23 @@ export function AdminConsole({ user }: AdminConsoleProps) {
       await Promise.all([loadAdminOverview(), loadOrganizations()]);
     } catch (err) {
       setStatusErr(err instanceof Error ? err.message : 'Unable to update organization status.');
+    }
+  };
+
+  const handleDeleteOrganization = async () => {
+    if (!deleteModalOrg) return;
+    setDeleteOrgErr('');
+    setDeletingOrg(true);
+    try {
+      await apiRequest(`/admin/organizations/${deleteModalOrg._id}`, {
+        method: 'DELETE',
+      });
+      setDeleteModalOrg(null);
+      await Promise.all([loadAdminOverview(), loadOrganizations()]);
+    } catch (err) {
+      setDeleteOrgErr(err instanceof Error ? err.message : 'Unable to delete organization.');
+    } finally {
+      setDeletingOrg(false);
     }
   };
 
@@ -509,8 +535,54 @@ export function AdminConsole({ user }: AdminConsoleProps) {
   const handleOpenSecurityResetTab = () => {
     setResetErr('');
     setResetResult(null);
+    setResetOtpMsg('');
+    setResetOtpCode('');
     setReversedPassword('');
     setTab('security');
+  };
+
+  const handleDownloadSystemBackup = async () => {
+    setResetErr('');
+    setDownloadingBackup(true);
+    try {
+      const backupPayload = await apiRequest<Record<string, unknown>>('/admin/system-backup');
+      const blob = new Blob([JSON.stringify(backupPayload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `certishield-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setResetErr(err instanceof Error ? err.message : 'Unable to export JSON platform backup.');
+    } finally {
+      setDownloadingBackup(false);
+    }
+  };
+
+  const handleRequestResetOtp = async () => {
+    setResetErr('');
+    setResetOtpMsg('');
+    setSendingResetOtp(true);
+    try {
+      const res = await apiRequest<{ message: string; deliveryMode: string }>(
+        '/admin/system-reset/request-otp',
+        { method: 'POST' }
+      );
+      setResetOtpMsg(
+        res.deliveryMode === 'Sent'
+          ? res.message
+          : `${res.message} (SMTP is not configured; view the 6-digit code in the Email Log tab.)`
+      );
+    } catch (err) {
+      setResetErr(err instanceof Error ? err.message : 'Unable to send security verification code.');
+    } finally {
+      setSendingResetOtp(false);
+    }
   };
 
   const handleSystemReset = async (e: FormEvent) => {
@@ -524,9 +596,14 @@ export function AdminConsole({ user }: AdminConsoleProps) {
         deletedCounts: Record<string, number>;
       }>('/admin/system-reset', {
         method: 'POST',
-        body: { securityPassword: reversedPassword },
+        body: {
+          otpCode: resetOtpCode.trim(),
+          securityPassword: reversedPassword,
+        },
       });
       setReversedPassword('');
+      setResetOtpCode('');
+      setResetOtpMsg('');
       setResetResult(res);
       setDisputes([]);
       setNotifications([]);
@@ -539,7 +616,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
       ]);
     } catch (err) {
       setResetErr(
-        err instanceof Error ? err.message : 'Unable to verify administrator password.'
+        err instanceof Error ? err.message : 'Unable to verify administrator credentials.'
       );
     } finally {
       setResettingSystem(false);
@@ -784,6 +861,18 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                             Suspend
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteModalOrg(o);
+                            setDeleteOrgErr('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50/70 px-2.5 py-1.5 font-semibold text-red-700 hover:bg-red-100"
+                          title={`Delete ${o.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Delete</span>
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -889,6 +978,22 @@ export function AdminConsole({ user }: AdminConsoleProps) {
 
                     {order.receiptNotes && (
                       <p className="text-slate-500">Note: {order.receiptNotes}</p>
+                    )}
+                    {order.receiptImageDataUrl && (
+                      <div className="pt-1 flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setReceiptPreviewOrder(order)}
+                          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                        >
+                          <img
+                            src={order.receiptImageDataUrl}
+                            alt={`Receipt for ${order.orderRef}`}
+                            className="h-6 w-6 rounded object-cover border border-slate-200"
+                          />
+                          <span>View Transfer Receipt</span>
+                        </button>
+                      </div>
                     )}
                     {order.adminNote && (
                       <p className="text-red-700 font-medium">Admin Note: {order.adminNote}</p>
@@ -1509,7 +1614,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
         </div>
       )}
 
-      {/* SECURITY RESET TAB (REVERSE-PASSWORD DATABASE WIPE) */}
+      {/* SECURITY RESET TAB */}
       {tab === 'security' && (
         <div className="rounded-2xl border border-red-200 bg-white overflow-hidden">
           <div className="border-b border-red-200 bg-red-50/70 px-6 py-5 flex flex-wrap items-start justify-between gap-4">
@@ -1528,9 +1633,20 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                 </p>
               </div>
             </div>
-            <span className="rounded-lg border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-800 whitespace-nowrap">
-              Top Admin Privilege Only
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={downloadingBackup}
+                onClick={() => void handleDownloadSystemBackup()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5 text-blue-700" />
+                <span>{downloadingBackup ? 'Preparing Backup...' : 'Download JSON Backup'}</span>
+              </button>
+              <span className="rounded-lg border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-800 whitespace-nowrap">
+                Top Admin Privilege Only
+              </span>
+            </div>
           </div>
 
           <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -1556,7 +1672,7 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                 <p className="text-emerald-900 leading-relaxed">
                   Your <strong>System Administrator</strong> account ({user.email}) and gateway
                   settings remain intact so you keep uninterrupted access to configure the fresh
-                  platform.
+                  platform. Export a JSON backup above before resetting.
                 </p>
               </div>
             </div>
@@ -1568,16 +1684,55 @@ export function AdminConsole({ user }: AdminConsoleProps) {
               >
                 <div className="flex items-center gap-2 text-slate-950">
                   <LockKeyhole className="h-4 w-4 text-red-700" />
-                  <h3 className="text-sm font-bold">Enter Administrator Security Password</h3>
+                  <h3 className="text-sm font-bold">Two-Step Administrator Authorization</h3>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Confirm your System Administrator authorization by entering your administrator
-                  password below to proceed with permanently resetting platform data.
+                  Request a 6-digit email verification code sent to <strong>{user.email}</strong>{' '}
+                  and confirm your System Administrator password below to proceed with permanently
+                  resetting platform data.
                 </p>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Step 1: Email Security Code
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sendingResetOtp}
+                      onClick={() => void handleRequestResetOtp()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60"
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                      <span>
+                        {sendingResetOtp ? 'Sending Code...' : 'Send 6-Digit Email Code'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {resetOtpMsg && (
+                    <p className="text-[11px] font-medium text-emerald-800">{resetOtpMsg}</p>
+                  )}
+
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    autoComplete="one-time-code"
+                    value={resetOtpCode}
+                    onChange={(e) => {
+                      setResetOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      if (resetErr) setResetErr('');
+                    }}
+                    placeholder="Enter 6-digit code from email"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm tracking-widest text-slate-900 focus:border-red-700 focus:outline-none focus:ring-2 focus:ring-red-700/15"
+                  />
+                </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    System Administrator Password
+                    Step 2: System Administrator Password
                   </label>
                   <div className="relative">
                     <input
@@ -1643,7 +1798,9 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                   </button>
                   <button
                     type="submit"
-                    disabled={resettingSystem || !reversedPassword}
+                    disabled={
+                      resettingSystem || resetOtpCode.length !== 6 || !reversedPassword
+                    }
                     className="inline-flex items-center gap-1.5 rounded-xl bg-red-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -1957,6 +2114,92 @@ export function AdminConsole({ user }: AdminConsoleProps) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* SINGLE ORGANIZATION DELETE CONFIRMATION MODAL */}
+      {deleteModalOrg && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-red-100 bg-red-50/70 px-6 py-4">
+              <h3 className="text-base font-bold text-red-950">
+                Delete Organization Permanently
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeleteModalOrg(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-red-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs">
+              <p className="text-slate-700 leading-relaxed">
+                Are you sure you want to permanently remove{' '}
+                <strong className="text-slate-950">{deleteModalOrg.name}</strong> (
+                <span className="font-mono">{deleteModalOrg.domain}</span>)?
+              </p>
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-900 leading-relaxed">
+                This deletes only this organization and its associated accounts, issued
+                certificates, payment orders, wallet requests, and logs. All other organizations
+                remain intact.
+              </div>
+              {deleteOrgErr && <p className="font-medium text-red-700">{deleteOrgErr}</p>}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOrg(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingOrg}
+                  onClick={() => void handleDeleteOrganization()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-700 px-4 py-2 font-semibold text-white hover:bg-red-800 disabled:opacity-60"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{deletingOrg ? 'Deleting...' : 'Delete Organization'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PAYMENT TRANSFER RECEIPT LIGHTBOX MODAL */}
+      {receiptPreviewOrder && receiptPreviewOrder.receiptImageDataUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-950">
+                  Transfer Receipt: {receiptPreviewOrder.orderRef}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {receiptPreviewOrder.organizationName} · TID:{' '}
+                  <span className="font-mono font-semibold text-slate-800">
+                    {receiptPreviewOrder.transactionId}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiptPreviewOrder(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="bg-slate-100 p-4 flex items-center justify-center max-h-[75vh] overflow-auto">
+              <img
+                src={receiptPreviewOrder.receiptImageDataUrl}
+                alt={`Transfer receipt for ${receiptPreviewOrder.orderRef}`}
+                className="max-h-[65vh] w-auto rounded-xl border border-slate-200 bg-white shadow-sm object-contain"
+              />
+            </div>
           </div>
         </div>
       )}

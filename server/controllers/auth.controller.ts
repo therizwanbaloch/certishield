@@ -7,12 +7,15 @@ import {
   signAuthToken,
   type AuthenticatedRequest,
 } from '../middlewares/index.ts';
-import { AuditLog, Organization, OtpVerification, User } from '../models/index.ts';
+import {
+  AuditLog,
+  Organization,
+  OtpVerification,
+  SecurityLockout,
+  User,
+} from '../models/index.ts';
 import { generateNumericOtp, hashOtpCode } from '../services/crypto.service.ts';
 import { dispatchTransactionalEmail } from '../services/email.service.ts';
-
-// Brute-force protection store per normalized email
-const loginFailures = new Map<string, { count: number; lockedUntil: number }>();
 
 export async function getBootstrapStatus(_req: Request, res: Response): Promise<void> {
   const adminCount = await User.countDocuments({ role: 'System Administrator' });
@@ -366,9 +369,12 @@ export async function loginUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const failRecord = loginFailures.get(emailCheck.normalized);
-  if (failRecord && failRecord.lockedUntil > Date.now()) {
-    const minsLeft = Math.ceil((failRecord.lockedUntil - Date.now()) / 60000);
+  const lockoutKey = `login:${emailCheck.normalized}`;
+  const failRecord = await SecurityLockout.findOne({ key: lockoutKey }).lean();
+  if (failRecord?.lockedUntil && new Date(failRecord.lockedUntil).getTime() > Date.now()) {
+    const minsLeft = Math.ceil(
+      (new Date(failRecord.lockedUntil).getTime() - Date.now()) / 60000
+    );
     res.status(429).json({
       error: `Account temporarily locked after repeated failed attempts. Try again in ${minsLeft} minute(s).`,
     });
@@ -390,9 +396,20 @@ export async function loginUser(req: Request, res: Response): Promise<void> {
   const validPassword = await bcrypt.compare(password, user.passwordHash);
   if (!validPassword) {
     const nextCount = (failRecord?.count || 0) + 1;
-    const lockedUntil = nextCount >= 5 ? Date.now() + 15 * 60 * 1000 : 0;
-    loginFailures.set(emailCheck.normalized, { count: nextCount, lockedUntil });
-    if (lockedUntil > 0) {
+    const lockUntilDate = nextCount >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null;
+    await SecurityLockout.findOneAndUpdate(
+      { key: lockoutKey },
+      {
+        $set: {
+          scope: 'login',
+          count: nextCount,
+          lockedUntil: lockUntilDate,
+          expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        },
+      },
+      { upsert: true, new: true }
+    );
+    if (lockUntilDate) {
       await AuditLog.create({
         actorEmail: emailCheck.normalized,
         actorRole: user.role,
@@ -419,7 +436,7 @@ export async function loginUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  loginFailures.delete(emailCheck.normalized);
+  await SecurityLockout.deleteOne({ key: lockoutKey });
   user.lastLoginAt = new Date();
   await user.save();
 
